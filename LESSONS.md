@@ -273,3 +273,10 @@ Non-obvious findings. Add an entry whenever something surprises you.
   and window, thickness, bar, window rect, work area) so the cause can be
   read from a user's log. Restoring the work area on exit uses the
   monitor's current rectangle, not the one saved at reservation time.
+- **Wallpaper apps need Explorer's `WorkerW` trick, not just a `Progman`.**
+  Wallpaper Engine and Lively send `0x052C` to `Progman`, then look for the
+  top-level window holding `SHELLDLL_DefView` and take the `WorkerW` right
+  below it in the Z order as the parent for their window. A shell that only
+  paints the wallpaper gives them nothing to attach to, so they silently
+  fail. Answer the message with that layout, and do not paint over the
+  app's window once it is inside.
