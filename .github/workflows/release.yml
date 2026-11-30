@@ -1,19 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Builds the installer and the portable zip on Windows and publishes them
-# as a GitHub Release. Runs when a version tag (v0.1.0, v0.2.0-rc1, ...)
-# is pushed, or by hand from the Actions tab: then it builds the branch it
-# is run on and creates the tag on that commit if it does not exist yet.
+# as a GitHub Release. Runs on every commit to main, or by hand from the
+# Actions tab with a tag (v0.1.0, v0.2.0-rc1, ...): then it builds the
+# branch it is run on and creates the tag on that commit if it does not
+# exist yet. Pushing a tag does not start it (the commit on main already
+# did, and two runs would publish two versions of one commit).
+#
+# On a commit to main the version comes from Cargo.toml when its tag does
+# not exist yet and it is newer than the latest release; otherwise the
+# latest release's patch number plus one is used (written into Cargo.toml
+# for the build only, so the binaries report the published version). So
+# every commit to main is released, even when nobody bumped the version.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
         description: "Tag to publish, e.g. v0.1.0 (created on the selected branch's commit if missing)"
         required: true
+
+# One release at a time, in order: the next run sees the tag the previous
+# one created. A newer commit waiting replaces an older one still waiting
+# (it contains it).
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -27,21 +42,45 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
 
-      - name: Check that the tag matches the version
+      - name: Choose the tag
+        id: tag
         shell: bash
         env:
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
+          set -euo pipefail
           version="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
-          case "$TAG" in
-            "v$version"|"v$version"-*) ;;
-            *) echo "tag $TAG does not match Cargo version $version" >&2; exit 1 ;;
-          esac
+          if [ -n "${INPUT_TAG:-}" ]; then
+            tag="$INPUT_TAG"
+            case "$tag" in
+              "v$version"|"v$version"-*) ;;
+              *) echo "tag $tag does not match Cargo version $version" >&2; exit 1 ;;
+            esac
+          else
+            git fetch --force --tags --quiet
+            latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)"
+            newer="$(printf '%s\n%s\n' "${latest:-0.0.0}" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)"
+            if [ -z "$latest" ] || { [ "$newer" = "$version" ] && [ "$version" != "$latest" ] && ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; }; then
+              next="$version"
+            else
+              IFS=. read -r major minor patch <<<"$latest"
+              next="$major.$minor.$((patch + 1))"
+            fi
+            if [ "$next" != "$version" ]; then
+              echo "Cargo.toml says $version, latest release is v$latest: publishing $next"
+              sed -i -E "0,/^version = \".*\"/s//version = \"$next\"/" Cargo.toml
+            fi
+            tag="v$next"
+          fi
+          echo "Publishing $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Test
         run: cargo test --workspace
@@ -71,10 +110,10 @@ jobs:
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ steps.tag.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: explorer.rs ${{ github.event.inputs.tag || github.ref_name }}
-          prerelease: ${{ contains(github.event.inputs.tag || github.ref_name, '-') }}
+          name: explorer.rs ${{ steps.tag.outputs.tag }}
+          prerelease: ${{ contains(steps.tag.outputs.tag, '-') }}
           generate_release_notes: true
           body: |
             ## Install

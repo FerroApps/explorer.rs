@@ -110,18 +110,24 @@ a release build, `dumpbin /dependents <exe>` must not list `VCRUNTIME*`,
 
 ## Releases
 
-`.github/workflows/release.yml` runs on every pushed tag `v<version>` (and
-by hand for an existing tag): on `windows-latest` it runs the tests,
-`CARGO_BUILD="cargo build" scripts/build-windows.sh` (native MSVC, no
-cargo-xwin), checks that every binary carries its manifest, and publishes a
-GitHub Release with `explorer-rs-setup-<version>-x64.exe`, the portable zip
-and `SHA256SUMS.txt`. A tag with a suffix (`v0.2.0-rc1`) is published as a
-pre-release; the tag must match the workspace version in `Cargo.toml`.
+`.github/workflows/release.yml` runs on **every commit to `main`**: on
+`windows-latest` it runs the tests, `CARGO_BUILD="cargo build"
+scripts/build-windows.sh` (native MSVC, no cargo-xwin), checks that every
+binary carries its manifest, and publishes a GitHub Release with
+`explorer-rs-setup-<version>-x64.exe`, the portable zip and
+`SHA256SUMS.txt`.
 
-```bash
-git tag v0.1.0 && git push origin v0.1.0
-# or: Actions -> Release -> Run workflow on main with tag v0.1.0
-```
+The version is the one in `Cargo.toml` when its tag does not exist yet and
+it is newer than the latest release. Otherwise (nobody bumped it) the run
+publishes the latest release's patch number plus one, written into
+`Cargo.toml` for that build only. Bump `Cargo.toml` on `development` to
+choose a minor or major version; leave it to get the next patch. Runs are
+serialised, so each one sees the tag the previous one created.
+
+Work goes to `development` through pull requests; merging `development`
+into `main` releases it. By hand (Actions -> Release -> Run workflow) a
+tag must be given and must match `Cargo.toml`; a suffix (`v0.2.0-rc1`)
+makes a pre-release. Pushing a tag does not start a release.
 
 ## Signing
 
