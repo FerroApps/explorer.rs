@@ -468,14 +468,12 @@ impl Settings {
                 let mut flags = Vec::new();
                 let ctl = match field.kind {
                     Kind::Bool => {
-                        let h = make(
-                            p,
-                            w!("BUTTON"),
-                            label_text,
-                            check,
-                            none,
-                            field_id(i, SUB_CTL),
-                        );
+                        // No text: the box is only as wide as our glyph
+                        // slot, and Windows' glyph is narrower at some
+                        // scales, so its text peeked out next to it as a
+                        // stray first letter. The label beside it is a
+                        // separate control.
+                        let h = make(p, w!("BUTTON"), "", check, none, field_id(i, SUB_CTL));
                         theme(h, w!("DarkMode_Explorer"));
                         h
                     }
@@ -545,7 +543,7 @@ impl Settings {
                             let g = make(
                                 p,
                                 w!("BUTTON"),
-                                text,
+                                "",
                                 check,
                                 none,
                                 field_id(i, SUB_FLAG + 2 * k),
