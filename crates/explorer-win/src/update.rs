@@ -99,19 +99,28 @@ pub fn download_setup(
         }
     }
     let path = dir.join(&release.setup.name);
-    // Writers and deleters are shut out while the handle is open (read
-    // sharing only): the file that runs is the file that was verified.
+    {
+        let mut w = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(&path)
+            .with_context(|| format!("creating {}", path.display()))?;
+        w.write_all(&data)?;
+        w.flush()?;
+    }
+    // Reopen read-only, sharing read only: writers and deleters are shut
+    // out while this handle is open, so the file that runs is the file
+    // verified below. The handle must not have write access: Windows
+    // opens the installer to run it without sharing writes, and an open
+    // write handle made that fail with a sharing violation.
     let mut f = std::fs::OpenOptions::new()
         .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
         .share_mode(FILE_SHARE_READ.0)
         .open(&path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    f.write_all(&data)?;
-    f.flush()?;
-    // Read back what is on disk and verify once more.
+        .with_context(|| format!("opening {}", path.display()))?;
+    // Read back what is on disk through the locking handle and verify.
     f.seek(SeekFrom::Start(0))?;
     let mut back = Vec::with_capacity(data.len());
     f.read_to_end(&mut back)?;

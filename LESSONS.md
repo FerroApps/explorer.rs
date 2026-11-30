@@ -286,3 +286,11 @@ Non-obvious findings. Add an entry whenever something surprises you.
   shell mode). Explorer sets `ARW_HIDE` in the minimized metrics at
   start-up; the taskbar now does the same and moves already-minimized
   windows off-screen.
+- **Do not keep write access to an installer you are about to run.**
+  The updater kept the verified installer open (read + write, sharing read
+  only) to stop it being swapped before launch. Windows opens an
+  executable to run it without sharing writes, so the launch failed with
+  a sharing violation ("el proceso no tiene acceso al archivo porque está
+  siendo utilizado por otro proceso"). Write it, close it, reopen it
+  read-only (still sharing read only) and verify through that handle.
+  Unit tests could not catch it: only a real launch on Windows does.
