@@ -78,9 +78,9 @@ use explorer_win::windows::Win32::UI::WindowsAndMessaging::{
     SW_ERASE, SW_HIDE, SW_INVALIDATE, SW_RESTORE, SW_SCROLLCHILDREN, SW_SHOW, WA_INACTIVE,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
     WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEWHEEL, WM_SETFONT, WM_SETICON, WM_SIZE, WM_VSCROLL,
-    WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
-    WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEWHEEL, WM_SETFONT, WM_SETICON, WM_SETREDRAW, WM_SIZE,
+    WM_VSCROLL, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
+    WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 const CLASS: &str = "ExplorerRs.Settings";
@@ -468,14 +468,12 @@ impl Settings {
                 let mut flags = Vec::new();
                 let ctl = match field.kind {
                     Kind::Bool => {
-                        let h = make(
-                            p,
-                            w!("BUTTON"),
-                            label_text,
-                            check,
-                            none,
-                            field_id(i, SUB_CTL),
-                        );
+                        // No text: the box is only as wide as our glyph
+                        // slot, and Windows' glyph is narrower at some
+                        // scales, so its text peeked out next to it as a
+                        // stray first letter. The label beside it is a
+                        // separate control.
+                        let h = make(p, w!("BUTTON"), "", check, none, field_id(i, SUB_CTL));
                         theme(h, w!("DarkMode_Explorer"));
                         h
                     }
@@ -545,7 +543,7 @@ impl Settings {
                             let g = make(
                                 p,
                                 w!("BUTTON"),
-                                text,
+                                "",
                                 check,
                                 none,
                                 field_id(i, SUB_FLAG + 2 * k),
@@ -1065,6 +1063,10 @@ impl Settings {
         self.section = section.min(SECTIONS.len() - 1);
         // SAFETY: plain message.
         unsafe { SendMessageW(self.list, LB_SETCURSEL, Some(WPARAM(self.section)), None) };
+        // No drawing while controls are shown, hidden and moved: otherwise
+        // the new page's controls flash at their old places first.
+        // SAFETY: plain message to our own panel.
+        unsafe { SendMessageW(self.panel, WM_SETREDRAW, Some(WPARAM(0)), None) };
         set_text(self.title, SECTIONS[self.section].title.get(self.lang));
         for r in &self.rows {
             let on = r.section == self.section;
@@ -1083,14 +1085,19 @@ impl Settings {
         // `layout_panel` positions them absolutely.
         self.scroll = 0;
         self.layout_panel();
-        // SAFETY: valid window.
-        let _ = unsafe {
-            explorer_win::windows::Win32::Graphics::Gdi::InvalidateRect(
+        // SAFETY: plain messages and a redraw of our own panel.
+        unsafe {
+            SendMessageW(self.panel, WM_SETREDRAW, Some(WPARAM(1)), None);
+            let _ = explorer_win::windows::Win32::Graphics::Gdi::RedrawWindow(
                 Some(self.panel),
                 None,
-                true,
-            )
-        };
+                None,
+                explorer_win::windows::Win32::Graphics::Gdi::RDW_ERASE
+                    | explorer_win::windows::Win32::Graphics::Gdi::RDW_FRAME
+                    | explorer_win::windows::Win32::Graphics::Gdi::RDW_INVALIDATE
+                    | explorer_win::windows::Win32::Graphics::Gdi::RDW_ALLCHILDREN,
+            );
+        }
     }
 
     /// Show the field `i` and give it the focus.
@@ -1881,8 +1888,15 @@ impl Handler for Host {
                 Start::Normal => 0,
                 _ => s.upd.section,
             });
+            // Shown only now, fully built: showing it before the controls
+            // existed and were placed flashed an empty window with every
+            // control as a small square in the top-left corner.
             // SAFETY: valid window.
-            let _ = unsafe { SetFocus(Some(s.list)) };
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = explorer_win::windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+                let _ = SetFocus(Some(s.list));
+            }
             if s.start == Start::UpdateNow {
                 // After the window is shown, so its dialogs have an owner
                 // on screen.
@@ -2242,10 +2256,9 @@ pub fn run(path: PathBuf, config_override: Option<PathBuf>, start: Start) -> i32
         PREV_PROC.with(|c| c.set(prev));
     }
     set_icon(hwnd);
+    // The window is shown by WM_APP_INIT once its controls are built.
     // SAFETY: posting to our own window.
     let _ = unsafe { PostMessageW(Some(hwnd), WM_APP_INIT, WPARAM(0), LPARAM(0)) };
-    // SAFETY: our own window.
-    let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
     window::run_message_loop(|msg| {
         // SAFETY: msg came from GetMessageW; hwnd is our window.
         unsafe { IsDialogMessageW(hwnd, msg) }.as_bool()
