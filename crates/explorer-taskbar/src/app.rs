@@ -666,6 +666,9 @@ pub fn run(args: Args) -> i32 {
     window::init_component();
     let mode = RunMode::from_env();
     tracing::info!(mode = mode.as_str(), "taskbar starting");
+    // Explorer does this at start-up; without it minimized windows show
+    // up as small title bars above the taskbar in shell mode.
+    explorer_win::desktop::hide_minimized_windows();
     let gfx = match Gfx::new() {
         Ok(g) => g,
         Err(e) => {

@@ -1705,6 +1705,10 @@ impl Settings {
                 let _ = unsafe { DestroyWindow(self.hwnd) };
             }
             Err(e) => {
+                // Let go of the file so the user can run it from the
+                // download folder (the lock would refuse that too).
+                let path = setup.path.clone();
+                drop(setup);
                 self.upd.busy = Busy::Idle;
                 self.upd.show_folder = true;
                 let why = match e {
@@ -1724,8 +1728,8 @@ impl Settings {
                 self.updates_changed();
                 let msg = trf(
                     self.lang,
-                    format!("{why}\n\nThe verified installer is in {}. You can run it yourself (\"Open the download folder\", right-click it, \"Run as administrator\"), or download it from the release page.", setup.path.display()),
-                    format!("{why}\n\nEl instalador comprobado está en {}. Puedes ejecutarlo tú mismo (\"Abrir la carpeta de descarga\", clic derecho, \"Ejecutar como administrador\") o descargarlo desde la página de la versión.", setup.path.display()),
+                    format!("{why}\n\nThe verified installer is in {}. You can run it yourself (\"Open the download folder\", right-click it, \"Run as administrator\"), or download it from the release page.", path.display()),
+                    format!("{why}\n\nEl instalador comprobado está en {}. Puedes ejecutarlo tú mismo (\"Abrir la carpeta de descarga\", clic derecho, \"Ejecutar como administrador\") o descargarlo desde la página de la versión.", path.display()),
                 );
                 message_box(Some(self.hwnd), &msg, MB_OK | MB_ICONWARNING);
             }

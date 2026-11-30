@@ -280,3 +280,17 @@ Non-obvious findings. Add an entry whenever something surprises you.
   paints the wallpaper gives them nothing to attach to, so they silently
   fail. Answer the message with that layout, and do not paint over the
   app's window once it is inside.
+- **Explorer hides minimized windows; without it Windows parks them.**
+  With no explorer.exe, a minimized window shows up as a small title bar
+  in the bottom-left corner of the work area (seen with a game launcher in
+  shell mode). Explorer sets `ARW_HIDE` in the minimized metrics at
+  start-up; the taskbar now does the same and moves already-minimized
+  windows off-screen.
+- **Do not keep write access to an installer you are about to run.**
+  The updater kept the verified installer open (read + write, sharing read
+  only) to stop it being swapped before launch. Windows opens an
+  executable to run it without sharing writes, so the launch failed with
+  a sharing violation ("el proceso no tiene acceso al archivo porque está
+  siendo utilizado por otro proceso"). Write it, close it, reopen it
+  read-only (still sharing read only) and verify through that handle.
+  Unit tests could not catch it: only a real launch on Windows does.
