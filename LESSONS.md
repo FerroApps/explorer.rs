@@ -280,3 +280,9 @@ Non-obvious findings. Add an entry whenever something surprises you.
   paints the wallpaper gives them nothing to attach to, so they silently
   fail. Answer the message with that layout, and do not paint over the
   app's window once it is inside.
+- **Explorer hides minimized windows; without it Windows parks them.**
+  With no explorer.exe, a minimized window shows up as a small title bar
+  in the bottom-left corner of the work area (seen with a game launcher in
+  shell mode). Explorer sets `ARW_HIDE` in the minimized metrics at
+  start-up; the taskbar now does the same and moves already-minimized
+  windows off-screen.

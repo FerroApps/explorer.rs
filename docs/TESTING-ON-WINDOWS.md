@@ -112,6 +112,7 @@ Only in a VM with a snapshot, with a second admin account and [RECOVERY.md](RECO
 58f. **Other Win shortcuts.** In shell mode: Win+E opens a File Explorer window (and explorer.exe does not take over the taskbar or desktop), Win+R opens the Start menu (type a command there), Win+I opens Settings, Win+D shows the desktop and Win+D again brings the windows back, Win+A opens Quick settings and Win+N the calendar on the primary monitor's taskbar. None of them opens the Start menu as well (except Win+R).
 59. **Startup apps.** Apps from the Run keys and `shell:startup` start (tray icons appear); an app disabled in Settings -> Apps -> Startup does not; a `RunOnce` value runs once and is gone. Apps that depend on `GetShellWindow` work.
 60. **Wallpaper desktop.** The wallpaper window sits behind all windows and follows Settings -> Personalization -> Background (each fit style, a solid colour, two monitors with "span"). Its right-click menu works in the UI language. (Also testable in dev mode with `[desktop] enabled = "always"`; set it back to `"shell"`.)
+59a. **Minimized windows.** In shell mode, minimize a few windows (including a game launcher or a Java app such as Minecraft): nothing appears in the bottom-left corner above the taskbar; each comes back from its taskbar button. `taskbar.*.log` shows "minimized windows are now hidden (ARW_HIDE)" once after sign-in.
 60a. **Animated wallpaper apps.** In shell mode, start Wallpaper Engine (or Lively Wallpaper) and pick an animated wallpaper: it plays behind all windows on every monitor, the taskbar stays on top, and it does not count as a full-screen app (the taskbar stays visible). Quit the app: the normal wallpaper comes back (right-click -> Refresh if it does not). `desktop.*.log` shows "WorkerW created for a wallpaper app". If it fails, note the app and its version, and whether its window shows up in front of other windows, not at all, or only on one monitor.
 61. **Emergency hotkeys.** Ctrl+Alt+Shift+E opens a File Explorer window. Ctrl+Alt+Shift+R: taskbar and Start disappear briefly and come back.
 62. **Upgrade while shell.** Run the installer again: Options shows the red "explorer.rs is your shell right now" note; after Install the taskbar comes back (via the `\explorer-rs\Launch` task).
@@ -234,6 +235,7 @@ Installer / binaries: <file name or git commit>
 58e Screenshot keys: PASS / FAIL / notes:
 58f Other Win shortcuts: PASS / FAIL / notes:
 59 Startup apps: PASS / FAIL / notes:
+59a Minimized windows: PASS / FAIL / notes:
 60 Wallpaper desktop: PASS / FAIL / notes:
 60a Animated wallpaper apps: PASS / FAIL / notes:
 61 Emergency hotkeys: PASS / FAIL / notes:
