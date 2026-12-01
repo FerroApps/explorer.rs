@@ -175,6 +175,40 @@ pub fn launch(target: LaunchTarget) {
     }
 }
 
+/// `ShellExecute` a file off the UI thread, elevated ("runas") if asked.
+pub fn shell_open(file: &'static str, elevated: bool) {
+    let r = std::thread::Builder::new()
+        .name("taskbar-open".into())
+        .spawn(move || {
+            let _com = ComApartment::sta();
+            if let Err(e) = explorer_win::apps::shell_execute(file, elevated) {
+                tracing::warn!(error = %e, file, elevated, "cannot open");
+            }
+        });
+    if let Err(e) = r {
+        tracing::error!(error = %e, "cannot spawn open thread");
+    }
+}
+
+/// Windows' "Run" dialog, on its own thread (it is modal). Where it is
+/// unavailable, our Start menu takes its place: its search box runs
+/// commands too.
+pub fn run_dialog() {
+    let r = std::thread::Builder::new()
+        .name("taskbar-run".into())
+        .spawn(move || {
+            let _com = ComApartment::sta();
+            if let Err(e) = explorer_win::apps::run_file_dialog() {
+                tracing::warn!(error = %e, "no Run dialog; opening the Start menu instead");
+                explorer_win::keyboard::claim_foreground_rights();
+                explorer_win::ipc::send_launcher_command(explorer_core::ipc::LauncherCommand::Show);
+            }
+        });
+    if let Err(e) = r {
+        tracing::error!(error = %e, "cannot spawn the Run dialog thread");
+    }
+}
+
 /// Open an `ms-settings:` page (or any shell target) off the UI thread.
 pub fn open_uri(uri: &'static str) {
     let r = std::thread::Builder::new()

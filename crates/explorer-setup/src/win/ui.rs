@@ -418,8 +418,8 @@ impl Wizard {
                 ID_R_ALONG,
                 ID_L_ALONG,
                 s(
-                    "Run alongside Windows Explorer at sign-in",
-                    "Ejecutar junto al Explorador de Windows al iniciar sesión",
+                    "Run alongside Windows Explorer at sign-in (recommended)",
+                    "Ejecutar junto al Explorador de Windows al iniciar sesión (recomendado)",
                 ),
                 s(
                     "Adds the explorer.rs taskbar and Start menu and hides Windows' taskbar while they run. Nothing in Windows is replaced.",
@@ -431,12 +431,12 @@ impl Wizard {
                 ID_R_SHELL,
                 ID_L_SHELL,
                 s(
-                    "Replace Windows Explorer as my shell (recommended)",
-                    "Reemplazar el Explorador de Windows como mi shell (recomendado)",
+                    "Replace Windows Explorer as my shell (experimental)",
+                    "Reemplazar el Explorador de Windows como mi shell (experimental)",
                 ),
                 s(
-                    "Windows Explorer will no longer start when you sign in. To get it back, press Ctrl+Alt+Shift+E or run \"Restore Windows Explorer\" from the Start menu.",
-                    "El Explorador de Windows ya no se iniciará al iniciar sesión. Para recuperarlo, pulsa Ctrl+Alt+Mayús+E o ejecuta \"Restaurar el Explorador de Windows\" desde el menú Inicio.",
+                    "Windows Explorer will no longer start. Settings, Windows Security and other apps that need it will not open. To get it back, press Ctrl+Alt+Shift+E or run \"Restore Windows Explorer\" from the Start menu.",
+                    "El Explorador de Windows ya no se iniciará. Configuración, Seguridad de Windows y otras apps que lo necesitan no se abrirán. Para recuperarlo, pulsa Ctrl+Alt+Mayús+E o usa \"Restaurar el Explorador de Windows\" en el menú Inicio.",
                 ),
                 Role::Warn,
             ),

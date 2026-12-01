@@ -99,7 +99,8 @@ linked per area.
 | Window picker with DWM thumbnails (hover + sticky), minimized fallback |
 | "..." app overflow flyout; show-desktop corner |
 | Clock; right-click menus; quit (exit 77), restart (78), sign out (shell mode); bilingual menus and tooltips |
-| Win key alone opens the launcher; mask-key suppression of explorer's Start menu in dev mode; Win+X chords unaffected |
+| Win key alone opens the launcher; mask-key suppression of explorer's Start menu in dev mode (injected after Win-down, outside the hook callback); hook thread at time-critical priority; watchdog tells elevated windows from removed hooks; Win+X chords unaffected |
+| Shell mode: Win+R opens Windows' Run dialog; Win+X / right-click on Start opens a power user menu |
 | Theme (light/dark, accent, live), alignment (`TaskbarAl`), window and app icons (AUMID / WM_GETICON / class / exe, `IShellItemImageFactory`) |
 
 ### Tray
@@ -157,7 +158,13 @@ Shell mode and desktop:
   NOTES.md, investigation only).
 - Slideshow and Spotlight wallpapers show the current image; the slideshow is
   not advanced.
-- Explorer-only features (Win+X menu, Task View hosting, ...) are not provided.
+- Explorer-only features (Task View hosting, ...) are not provided. The
+  Win+X menu is our own (classic tools only).
+- Shell mode: Settings, Windows Security and other UWP apps that need
+  Explorer's hosts do not open (activation is cancelled after 15 s). Shell
+  mode is therefore experimental; alongside is the installer default.
+- The Win key is not seen while an elevated window is in the foreground
+  (low-level hooks; `uiAccess` would need a signed binary).
 
 Taskbar and tray:
 - No jump lists, no "recent" items in the context menu.
