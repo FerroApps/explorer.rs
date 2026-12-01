@@ -43,11 +43,16 @@ pub const SETTINGS_ARGS: &str = "--settings";
 /// How explorer.rs starts after sign-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StartMode {
-    /// HKU\<sid>\...\Run value: `explorer-rs.exe --dev` next to explorer.exe.
-    Alongside,
-    /// Per-user Winlogon Shell = `explorer-rs.exe --shell` (the default:
-    /// explorer.rs replaces Windows Explorer's taskbar, Start and desktop).
+    /// HKU\<sid>\...\Run value: `explorer-rs.exe --dev` next to explorer.exe
+    /// (the default). Explorer stays the shell, so everything that needs it
+    /// (Settings, Windows Security and other UWP apps, notifications) keeps
+    /// working; explorer.rs hides Windows' taskbar and masks its Start menu.
     #[default]
+    Alongside,
+    /// Per-user Winlogon Shell = `explorer-rs.exe --shell` (experimental:
+    /// explorer.rs replaces Windows Explorer's taskbar, Start and desktop).
+    /// UWP apps that depend on Explorer's hosts (ShellExperienceHost,
+    /// StartMenuExperienceHost), such as Settings, do not open.
     Shell,
     /// Installed only; started by hand from the Start menu.
     None,
@@ -94,7 +99,7 @@ pub struct PreviousInstall {
 }
 
 /// Initial choices: command line, else previous install, else defaults
-/// (replace the shell, fast file search on, start now).
+/// (run alongside Windows Explorer, fast file search on, start now).
 ///
 /// "Check for updates" has no default in the wizard: the user must answer
 /// (unless a previous install or `--updates=` already did). A silent
@@ -873,7 +878,7 @@ mod tests {
         assert_eq!(
             initial_choices(None, &none),
             Choices {
-                mode: StartMode::Shell,
+                mode: StartMode::Alongside,
                 file_search: true,
                 launch: true,
                 // Fresh interactive install: the user must answer.

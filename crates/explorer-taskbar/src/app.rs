@@ -1089,9 +1089,17 @@ impl Controller {
             ShellAction::FileExplorer => crate::workers::open_uri("explorer.exe"),
             ShellAction::Run => {
                 flyout::close(&self.shared);
-                // As for the Win key: let the Start menu take the focus.
-                explorer_win::keyboard::claim_foreground_rights();
-                explorer_win::ipc::send_launcher_command(LauncherCommand::Show);
+                crate::workers::run_dialog();
+            }
+            ShellAction::PowerUserMenu => {
+                flyout::close(&self.shared);
+                // The bar on the primary monitor shows it at its Start button.
+                for &b in self.shared.bars.borrow().iter() {
+                    // SAFETY: posting to our own window.
+                    let _ = unsafe {
+                        PostMessageW(Some(b), crate::bar::WM_APP_POWER_MENU, WPARAM(0), LPARAM(0))
+                    };
+                }
             }
             ShellAction::Settings => crate::workers::open_uri("ms-settings:"),
             ShellAction::ShowDesktop => self.shared.toggle_show_desktop(),

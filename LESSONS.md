@@ -74,6 +74,19 @@ Non-obvious findings. Add an entry whenever something surprises you.
   recreates the redirection surface (a blank frame). Popups slide by moving
   the window and fade their content with a translucent cover instead.
 
+- **UWP apps need Explorer's hosts.** Settings and Windows Security start
+  through ShellExperienceHost / StartMenuExperienceHost, which only
+  explorer.exe launches. As the shell, `ActivateApplication` for them
+  never returns (until sign-out: `0x800706BE`) or fails with `0x80040900`,
+  and the `ShellExecute` fallback fails with code 5. Packaged *desktop*
+  apps are fine. Every blocked call kept a thread forever until it got a
+  time limit and `CoCancelCall` (the calling thread must have called
+  `CoEnableCallCancellation`).
+- **Low-level hooks do not see input to elevated windows.** The Win key
+  watchdog read that as "hooks removed" and reinstalled them (several
+  times a day in the logs). It now checks whether the foreground process
+  outranks us first.
+
 ## File index (crates/explorer-index, explorer-indexd)
 
 - **Synchronous pipe handles serialize I/O.** On a handle opened without

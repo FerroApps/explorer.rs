@@ -90,8 +90,9 @@ without it they did nothing. In shell mode the taskbar registers these
 | Print Screen | The same, when Settings -> Accessibility -> Keyboard -> "Use the Print screen key to open screen capture" is on (`HKCU\Control Panel\Keyboard\PrintScreenKeyForSnippingEnabled`; missing means on in Windows 11). When it is off the key is left to Windows, which copies the screen to the clipboard |
 | Win+Print Screen | Whole screen (all monitors) to `Pictures\Screenshots\Screenshot (N).png` ("Captura de pantalla (N).png" in Spanish; N continues Windows' `ScreenshotIndex` counter) and to the clipboard. The screen is not dimmed |
 | Win+E | A File Explorer window (as the Start menu's File Explorer button) |
-| Win+R | The Start menu, whose search box runs commands (there is no Run dialog) |
-| Win+I | Settings |
+| Win+R | Windows' Run dialog (`RunFileDlg`, shell32 ordinal 61; the Start menu if it is missing) |
+| Win+I | Settings (does not open in shell mode, see Limitations) |
+| Win+X | The power user menu at the Start button (also a right-click on Start): Programs and Features, Power Options, Event Viewer, System Properties, Device Manager, Network Connections, Disk and Computer Management, Terminal (or PowerShell) and its admin version, Task Manager, File Explorer, Run, sign out / shut down / restart, Desktop. It opens classic tools, not Settings pages |
 | Win+D | Show desktop / bring the windows back |
 | Win+A | Quick settings |
 | Win+N | The calendar (there is no notification centre) |
@@ -105,6 +106,19 @@ not counted as crashes.
 
 ## Limitations
 
+- **Settings, Windows Security and other UWP apps do not open.** They need
+  hosts that only explorer.exe starts (ShellExperienceHost,
+  StartMenuExperienceHost); without them `ActivateApplication` never
+  returns. explorer.rs gives up after 15 s and cancels the call (logged as
+  "ActivateApplication did not return in time"). Packaged desktop apps
+  (Minecraft's launcher, Claude, ...) start normally. Other replacement
+  shells have the same limitation; this is why running alongside Explorer
+  is the default.
+- **The Win key does nothing while an elevated window is active** (Task
+  Manager, an administrator terminal, installers): Windows does not pass
+  their input to the low-level hook of a normal process. Only a signed
+  binary with `uiAccess="true"` could see it. The same applies alongside
+  Explorer, where Explorer's own Start menu opens instead.
 - **No desktop icons.** The desktop shows the wallpaper only; files on your
   Desktop folder are reachable through File Explorer or the launcher.
 - **No AppBar server.** Third-party AppBars (e.g. docks, other taskbars) that
@@ -113,7 +127,7 @@ not counted as crashes.
   Windows shows toasts itself where possible (unverified).
 - Slideshow and Windows Spotlight wallpapers are shown as the current image;
   explorer.rs does not advance the slideshow.
-- Explorer shortcuts not provided: the Win+X menu, Win+Tab (Task View),
+- Explorer shortcuts not provided: Win+Tab (Task View),
   Win+1..9 (taskbar apps), Win+T and Win+B (focus the taskbar or tray),
   Win+M / Win+Shift+M, Win+Home and Win+, (peek at the desktop). Win+V,
   Win+., Win+K, Win+P and Win+H belong to other Windows components and may

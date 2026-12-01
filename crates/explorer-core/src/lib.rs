@@ -28,6 +28,7 @@ pub mod ipc;
 pub mod layout;
 pub mod logging;
 pub mod paths;
+pub mod power_menu;
 pub mod recent;
 pub mod results;
 pub mod run_command;

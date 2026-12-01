@@ -12,7 +12,15 @@
 //! removed, and they are installed again.
 //!
 //! The callbacks only feed the pure [`WinKeyDetector`] and post messages to
-//! the owning window. Keys and clicks are never swallowed.
+//! the owning window or to their own thread. Keys and clicks are never
+//! swallowed. Anything slower (injecting the mask key with `SendInput`)
+//! happens on the hook thread after the callback has returned.
+//!
+//! Windows does not call low-level hooks of a normal process for input that
+//! goes to an elevated window (Task Manager, an admin terminal, installers):
+//! the Win key does nothing there. Only a signed binary with
+//! `uiAccess="true"` in its manifest would receive that input. The watchdog
+//! recognises that case and does not mistake it for removed hooks.
 
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
@@ -21,17 +29,20 @@ use std::time::{Duration, Instant};
 
 use explorer_core::hotkey::{KeyAction, WinKeyDetector, VK_MASK};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, SetThreadPriority,
+    THREAD_PRIORITY_TIME_CRITICAL,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     LASTINPUTINFO, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowThreadProcessId, PeekMessageW,
-    PostMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx,
-    WindowFromPoint, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_QUIT,
-    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER, WM_USER, WM_XBUTTONDOWN,
+    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+    PeekMessageW, PostMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW,
+    UnhookWindowsHookEx, WindowFromPoint, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+    MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER, WM_USER, WM_XBUTTONDOWN,
 };
 
 /// Posted to the target window when the Win key was tapped alone.
@@ -45,6 +56,8 @@ const STALE_MS: i32 = 1500;
 
 /// Thread message asking a [`ClickWatcher`] thread to (un)install its hook.
 const WM_ARM: u32 = WM_APP + 1;
+/// Thread message asking the Win key hook thread to inject the mask key.
+const WM_MASK: u32 = WM_APP + 2;
 
 fn is_button_down(wparam: WPARAM) -> bool {
     matches!(
@@ -70,6 +83,14 @@ impl HookThread {
             .name(name.into())
             .spawn(move || {
                 let mut msg = MSG::default();
+                // The thread only runs hook callbacks: keep it ahead of busy
+                // threads so a callback never misses LowLevelHooksTimeout.
+                // SAFETY: pseudo handle of this thread.
+                if let Err(e) =
+                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) }
+                {
+                    tracing::debug!(error = %e, "cannot raise the hook thread's priority");
+                }
                 // SAFETY: creates this thread's message queue so that
                 // PostThreadMessageW works as soon as the id is known.
                 unsafe {
@@ -130,6 +151,8 @@ thread_local! {
     static WIN: RefCell<Option<WinState>> = const { RefCell::new(None) };
     /// Timestamp (GetTickCount base) of the last event either hook saw.
     static LAST_SEEN: Cell<u32> = const { Cell::new(0) };
+    /// A mask key was requested (Win went down) and not injected yet.
+    static MASK_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct WinHooks {
@@ -201,20 +224,49 @@ impl WinKeyHook {
             let timer = unsafe { SetTimer(None, 0, WATCHDOG.as_millis() as u32, None) };
             let mut last_warn: Option<Instant> = None;
             let mut reinstalls = 0u32;
+            let mut elevated_noted = false;
             // The hooks live in this closure: they are removed when the
             // thread's loop ends and the closure is dropped on it.
             Ok(Box::new(move |msg: &MSG| {
-                if msg.message != WM_TIMER || !msg.hwnd.is_invalid() || msg.wParam.0 != timer {
+                if !msg.hwnd.is_invalid() {
+                    return;
+                }
+                if msg.message == WM_MASK {
+                    if MASK_PENDING.with(|c| c.replace(false)) {
+                        send_mask_key();
+                    }
+                    return;
+                }
+                if msg.message != WM_TIMER || msg.wParam.0 != timer {
                     return;
                 }
                 let Some(input) = last_input() else { return };
                 let last = LAST_SEEN.with(|c| c.get());
                 if (input.wrapping_sub(last) as i32) <= STALE_MS {
+                    elevated_noted = false;
                     return;
                 }
-                // Input the hooks never saw: they were removed (or the
-                // input went to the secure desktop / an elevated window,
-                // where re-installing is harmless).
+                // Input the hooks never saw. While an elevated window is in
+                // the foreground that is expected: Windows does not call our
+                // hooks for its input, and re-installing changes nothing.
+                if foreground_outranks_us() {
+                    if !elevated_noted {
+                        tracing::info!(
+                            "an elevated window has the keyboard: the Win key cannot \
+                             be seen until another window is active"
+                        );
+                        elevated_noted = true;
+                    }
+                    WIN.with(|s| {
+                        if let Some(st) = s.borrow_mut().as_mut() {
+                            st.detector = WinKeyDetector::new();
+                        }
+                    });
+                    seen(input);
+                    return;
+                }
+                // Otherwise the hooks were removed (or the input went to the
+                // secure desktop, where re-installing is harmless).
                 reinstalls += 1;
                 if last_warn.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
                     tracing::warn!(
@@ -240,6 +292,22 @@ impl WinKeyHook {
         })?;
         Ok(Self { _thread: thread })
     }
+}
+
+/// Whether the foreground window belongs to a process with more rights
+/// than ours (elevated), whose input our low-level hooks do not see.
+fn foreground_outranks_us() -> bool {
+    // SAFETY: plain queries.
+    let pid = unsafe {
+        let w = GetForegroundWindow();
+        if w.is_invalid() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(w, Some(&mut pid));
+        pid
+    };
+    pid != 0 && crate::security::process_outranks_us(pid).unwrap_or(false)
 }
 
 /// Inject the inert mask key (down + up). Besides masking the Win key,
@@ -276,8 +344,24 @@ unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> 
         WIN.with(|s| {
             if let Ok(mut guard) = s.try_borrow_mut() {
                 if let Some(st) = guard.as_mut() {
-                    if st.detector.on_key(k.vkCode, down, injected) == KeyAction::MaskAndTrigger {
-                        if st.mask {
+                    let was_down = st.detector.win_down();
+                    let action = st.detector.on_key(k.vkCode, down, injected);
+                    if st.mask && !was_down && st.detector.win_down() {
+                        // Win went down: mask it now, from the thread's
+                        // loop once this callback has returned. SendInput
+                        // inside the callback can push it past
+                        // LowLevelHooksTimeout, and Windows then removes
+                        // the hook without a word.
+                        MASK_PENDING.with(|c| c.set(true));
+                        // SAFETY: posting to this (the hook) thread.
+                        let _ = unsafe {
+                            PostThreadMessageW(GetCurrentThreadId(), WM_MASK, WPARAM(0), LPARAM(0))
+                        };
+                    }
+                    if action == KeyAction::MaskAndTrigger {
+                        // A tap faster than the thread's loop: the mask
+                        // must precede this key-up, so inject it here.
+                        if st.mask && MASK_PENDING.with(|c| c.replace(false)) {
                             send_mask_key();
                         }
                         let target = HWND(st.target as *mut core::ffi::c_void);

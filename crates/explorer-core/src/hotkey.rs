@@ -5,8 +5,8 @@
 //! the Win key is released without any other key in between, we open the
 //! launcher. To stop explorer.exe's Start menu from *also* opening in dev
 //! mode, the hook injects a "mask" key press (an unassigned virtual key)
-//! right before the Win key-up passes through: Windows then sees a Win+key
-//! chord, not a lone Win tap. Shortcuts such as Win+E or Win+L are untouched
+//! while the Win key is held, before its key-up: Windows then sees a
+//! Win+key chord, not a lone Win tap. Shortcuts such as Win+E or Win+L are untouched
 //! because we never swallow any key.
 
 pub const VK_LWIN: u32 = 0x5B;
@@ -71,6 +71,11 @@ impl WinKeyDetector {
         }
     }
 
+    /// Whether a Win key is held down (as far as the detector knows).
+    pub fn win_down(&self) -> bool {
+        self.win_down
+    }
+
     /// A mouse click while Win is held (Win+click) also cancels the tap.
     pub fn on_mouse_button(&mut self) {
         if self.win_down {
@@ -86,9 +91,12 @@ mod tests {
     #[test]
     fn lone_tap_triggers() {
         let mut d = WinKeyDetector::new();
+        assert!(!d.win_down());
         assert_eq!(d.on_key(VK_LWIN, true, false), KeyAction::Pass);
+        assert!(d.win_down());
         assert_eq!(d.on_key(VK_LWIN, true, false), KeyAction::Pass); // repeat
         assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::MaskAndTrigger);
+        assert!(!d.win_down());
     }
 
     #[test]
