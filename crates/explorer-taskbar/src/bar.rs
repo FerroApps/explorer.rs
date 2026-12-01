@@ -15,6 +15,7 @@ use explorer_core::fullscreen::{bar_z, BarZ};
 use explorer_core::i18n::{tr, trf};
 use explorer_core::ipc::{LauncherCommand, RunMode, LAUNCHER_WINDOW_CLASS, TASKBAR_WINDOW_CLASS};
 use explorer_core::layout::Rect;
+use explorer_core::power_menu::{self, PowerMenuAction};
 use explorer_core::supervisor::{EXIT_RESTART, EXIT_SHUTDOWN_ALL};
 use explorer_core::system_glyphs::{self as sg, NetKind};
 use explorer_core::taskbar_groups::{self as groups, button_label, AppButton, GroupClick};
@@ -41,11 +42,12 @@ use explorer_win::windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, GetClientRect, GetCursorPos,
     GetWindowRect, IsWindowVisible, KillTimer, PostMessageW, SetTimer, SetWindowPos, HWND_BOTTOM,
     HWND_TOPMOST, MA_NOACTIVATE, MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TPM_TOPALIGN, TRACK_POPUP_MENU_FLAGS, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use crate::app::Shared;
@@ -73,6 +75,9 @@ pub(crate) const WM_APP_CHECK_RESERVE: u32 = WM_APP + 44;
 /// Posted by the controller for Win+A (wParam [`FLYOUT_QUICK`]) and Win+N
 /// ([`FLYOUT_CALENDAR`]) in shell mode: open that flyout from this bar.
 pub(crate) const WM_APP_OPEN_FLYOUT: u32 = WM_APP + 45;
+/// Posted by the controller for Win+X in shell mode: the bar on the
+/// primary monitor shows the power user menu at its Start button.
+pub(crate) const WM_APP_POWER_MENU: u32 = WM_APP + 46;
 pub(crate) const FLYOUT_QUICK: usize = 0;
 pub(crate) const FLYOUT_CALENDAR: usize = 1;
 
@@ -1447,8 +1452,56 @@ impl Bar {
         self.update_tooltip(hwnd);
     }
 
+    /// The Win+X menu: at the Start button (Win+X) or at the cursor (a
+    /// right-click on Start, as in Windows).
+    fn power_menu(&mut self, hwnd: HWND, at_start_button: bool) {
+        flyout::close(&self.shared);
+        self.hide_tooltip();
+        let menu = power_menu::power_menu(self.shared.lang, terminal_installed());
+        let items: Vec<(u32, String)> = menu.iter().map(|i| (i.id, i.label.clone())).collect();
+        let at = if at_start_button {
+            self.rect_of(Hit::Start).map(|r| {
+                let mut pt = POINT {
+                    x: r.x as i32,
+                    y: r.y as i32,
+                };
+                // SAFETY: valid out-pointer.
+                let _ = unsafe { ClientToScreen(hwnd, &mut pt) };
+                match self.shared.config.taskbar.position {
+                    Edge::Bottom => (pt, TPM_BOTTOMALIGN),
+                    Edge::Top => (
+                        POINT {
+                            x: pt.x,
+                            y: pt.y + r.h as i32,
+                        },
+                        TPM_TOPALIGN,
+                    ),
+                }
+            })
+        } else {
+            None
+        };
+        let cmd = popup_menu_at(hwnd, &items, at);
+        let Some(action) = power_menu::action_of(&menu, cmd) else {
+            return;
+        };
+        tracing::info!(?action, "power user menu");
+        match action {
+            PowerMenuAction::Open { file, elevated } => crate::workers::shell_open(file, elevated),
+            PowerMenuAction::RunDialog => crate::workers::run_dialog(),
+            PowerMenuAction::ShowDesktop => self.shared.toggle_show_desktop(),
+            PowerMenuAction::SignOut => sign_out(),
+            PowerMenuAction::ShutDown => shutdown_exe(&["/s", "/t", "0"]),
+            PowerMenuAction::Restart => shutdown_exe(&["/r", "/t", "0"]),
+        }
+    }
+
     fn on_right_click(&mut self, hwnd: HWND, lparam: LPARAM) {
         let hit = self.hit(lparam);
+        if matches!(hit, Hit::Start) {
+            self.power_menu(hwnd, false);
+            return;
+        }
         if let Hit::Tray(i) = hit {
             flyout::close(&self.shared);
             self.click_tray(i, TrayButton::Right);
@@ -1620,12 +1673,7 @@ impl Bar {
             CMD_POWER => open("ms-settings:powersleep"),
             CMD_RESTART_TASKBAR => window::quit(EXIT_RESTART),
             CMD_QUIT => window::quit(EXIT_SHUTDOWN_ALL),
-            CMD_SIGN_OUT => {
-                // SAFETY: plain FFI call.
-                if let Err(e) = unsafe { ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0)) } {
-                    tracing::error!(error = %e, "ExitWindowsEx failed");
-                }
-            }
+            CMD_SIGN_OUT => sign_out(),
             _ => {}
         }
     }
@@ -1678,7 +1726,46 @@ impl Bar {
     }
 }
 
+fn sign_out() {
+    // SAFETY: plain FFI call.
+    if let Err(e) = unsafe { ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0)) } {
+        tracing::error!(error = %e, "ExitWindowsEx failed");
+    }
+}
+
+/// Shut down or restart, as the Start menu's power button does.
+fn shutdown_exe(args: &[&str]) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if let Err(e) = std::process::Command::new("shutdown.exe")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    {
+        tracing::error!(error = %e, "shutdown.exe failed");
+    }
+}
+
+/// Whether Windows Terminal is installed (its `wt.exe` app execution alias).
+fn terminal_installed() -> bool {
+    std::env::var_os("LOCALAPPDATA").is_some_and(|d| {
+        std::path::Path::new(&d)
+            .join(r"Microsoft\WindowsApps\wt.exe")
+            .exists()
+    })
+}
+
 fn popup_menu(owner: HWND, items: &[(u32, String)]) -> u32 {
+    popup_menu_at(owner, items, None)
+}
+
+/// [`popup_menu`] at `at` (screen point plus alignment flags), or at the
+/// cursor.
+fn popup_menu_at(
+    owner: HWND,
+    items: &[(u32, String)],
+    at: Option<(POINT, TRACK_POPUP_MENU_FLAGS)>,
+) -> u32 {
     // SAFETY: menu created and destroyed here; strings outlive the calls.
     unsafe {
         let Ok(menu) = CreatePopupMenu() else {
@@ -1702,11 +1789,14 @@ fn popup_menu(owner: HWND, items: &[(u32, String)]) -> u32 {
                 );
             }
         }
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
+        let (pt, align) = at.unwrap_or_else(|| {
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            (pt, TRACK_POPUP_MENU_FLAGS(0))
+        });
         let r = window::track_popup_menu(
             menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY | align,
             pt.x,
             pt.y,
             owner,
@@ -1771,6 +1861,12 @@ impl Handler for Bar {
             }
             WM_APP_CHECK_RESERVE => {
                 self.check_reservation(hwnd);
+                Some(LRESULT(0))
+            }
+            WM_APP_POWER_MENU => {
+                if self.primary {
+                    self.power_menu(hwnd, true);
+                }
                 Some(LRESULT(0))
             }
             WM_APP_OPEN_FLYOUT => {

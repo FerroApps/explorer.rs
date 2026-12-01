@@ -11,8 +11,13 @@ bare modifier. In dev mode, explorer's Start menu would also open.
 - Install `WH_KEYBOARD_LL` (plus `WH_MOUSE_LL`, so Win+click cancels the tap)
   in the taskbar process. Feed a pure state machine
   (`explorer_core::hotkey`).
-- On a lone tap, inject VK 0xE8 down/up (dev mode only) before the Win
-  key-up continues, then post to the launcher. Never swallow keys.
+- On a lone tap, post to the launcher. Never swallow keys.
+- Dev mode: when Win goes down, inject VK 0xE8 down/up so that Windows sees
+  a chord and Explorer's Start menu does not open. The callback only posts
+  a message to the hook thread, which calls `SendInput` after the callback
+  returns (amended 2026-12: `SendInput` inside the callback risked the
+  hook timeout). A tap faster than that injects it from the Win key-up
+  callback, which still precedes the key-up.
 
 ## Consequences
 - Win+E/Win+R/Win+L etc. are untouched.

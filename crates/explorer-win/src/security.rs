@@ -97,9 +97,21 @@ pub fn process_image_path(pid: u32) -> Result<PathBuf> {
 /// True if this process runs with an elevated (administrator) token.
 pub fn is_elevated() -> bool {
     // SAFETY: pseudo handle.
-    let Ok(tok) = process_token(unsafe { GetCurrentProcess() }) else {
-        return false;
-    };
+    process_token(unsafe { GetCurrentProcess() }).is_ok_and(|t| token_elevated(&t))
+}
+
+/// Whether process `pid` runs with more rights than this one: an elevated
+/// token, or a token we may not even query (elevated or system processes).
+/// `None` when the process cannot be opened at all (it may have exited).
+pub fn process_outranks_us(pid: u32) -> Option<bool> {
+    let p = open_process(pid).ok()?;
+    Some(match process_token(p.0) {
+        Ok(t) => token_elevated(&t) && !is_elevated(),
+        Err(_) => true,
+    })
+}
+
+fn token_elevated(tok: &Handle) -> bool {
     let mut e = TOKEN_ELEVATION::default();
     let mut len = 0u32;
     // SAFETY: out buffer is a TOKEN_ELEVATION.

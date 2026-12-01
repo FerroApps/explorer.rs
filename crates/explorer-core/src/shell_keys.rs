@@ -30,7 +30,7 @@ pub enum ShellAction {
     ScreenshotToFile,
     /// A File Explorer window.
     FileExplorer,
-    /// Win+R: our Start menu, whose search box runs commands.
+    /// Win+R: Windows' "Run" dialog (our Start menu if it is unavailable).
     Run,
     /// The Settings app.
     Settings,
@@ -41,6 +41,8 @@ pub enum ShellAction {
     /// Win+N: the calendar flyout (Windows 11 shows notifications and the
     /// calendar there; we have only the calendar).
     Notifications,
+    /// Win+X: the power user menu ([`crate::power_menu`]).
+    PowerUserMenu,
 }
 
 /// One shortcut for `RegisterHotKey`.
@@ -120,6 +122,13 @@ const WIN_KEYS: &[ShellHotkey] = &[
         b'N' as u32,
         ShellAction::Notifications,
         "Win+N",
+    ),
+    key(
+        0x5309,
+        MOD_WIN,
+        b'X' as u32,
+        ShellAction::PowerUserMenu,
+        "Win+X",
     ),
 ];
 
