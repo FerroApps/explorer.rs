@@ -22,6 +22,17 @@ Windows 11 wording ("Anclado", "Todas las aplicaciones", "Recomendado",
 "Mejor coincidencia", "Anclar a Inicio", "Inicio/apagado"...). The language
 is re-read on `WM_SETTINGCHANGE`.
 
+Adding a string: write both languages at the call site, English first, as in
+`tr(lang, "Unpin from taskbar", "Desanclar de la barra de tareas")` (`trf` for
+text with `{name}` placeholders; `s(en, es)` helpers in setup and supervisor).
+Windows' own Spanish wording wins over a literal translation. Never show an
+English-only literal. `crates/explorer-core/tests/i18n_coverage.rs` scans the
+UI crates' sources and fails on an English UI literal that has no Spanish
+partner on its line or the next one. Internal text (window classes and titles,
+registry and shell names, raw Win32 error text) goes in its `INTERNAL` list.
+The check looks only at multi-word literals; single words such as `"No"` are
+reviewed by hand.
+
 ## Home
 
 - **Search box**: native EDIT control. The placeholder ("Search for apps,
