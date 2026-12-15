@@ -658,6 +658,8 @@ fn spawn_shell_duties() {
             std::mem::forget(event);
             wait_for_taskbar(Duration::from_secs(15));
             explorer_win::session::signal_shell_ready();
+            // Before the startup apps: some of them are Store apps.
+            explorer_win::apphost::start_app_runtime();
             // Give the tray a moment so tray icons of startup apps land.
             std::thread::sleep(Duration::from_secs(2));
             explorer_win::startup::run_all();

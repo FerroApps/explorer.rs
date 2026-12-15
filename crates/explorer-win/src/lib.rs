@@ -13,6 +13,8 @@ pub mod activate;
 #[cfg(windows)]
 pub mod appbar;
 #[cfg(windows)]
+pub mod apphost;
+#[cfg(windows)]
 pub mod appident;
 #[cfg(windows)]
 pub mod apps;
@@ -64,6 +66,8 @@ pub mod shortcut;
 pub mod single_instance;
 #[cfg(windows)]
 pub mod startup;
+#[cfg(windows)]
+pub mod stray;
 #[cfg(windows)]
 pub mod theme;
 #[cfg(windows)]

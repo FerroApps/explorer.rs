@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use explorer_core::startup::{
-    approved_enabled, expand_env, is_startup_folder_entry, run_once_name, split_command,
-    CommandLine, Source, APPROVED_SUBKEY, RUN_ONCE_SUBKEY, RUN_SUBKEY, RUN_WOW64_SUBKEY,
-    STAGGER_MS,
+    approved_enabled, autostart_marker_subkeys, expand_env, is_startup_folder_entry, run_once_name,
+    split_command, CommandLine, Source, APPROVED_SUBKEY, RUN_ONCE_SUBKEY, RUN_SUBKEY,
+    RUN_WOW64_SUBKEY, STAGGER_MS,
 };
 use windows::core::{GUID, PCWSTR};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -195,6 +195,7 @@ fn launch(cl: &CommandLine) -> Result<(), String> {
 
 /// Run every enabled startup entry, staggered, logging each one.
 pub fn run_all() {
+    mark_autostart_done();
     let _com = ComApartment::sta();
     let entries = collect();
     tracing::info!(count = entries.len(), "running startup apps");
@@ -232,4 +233,21 @@ pub fn run_all() {
         std::thread::sleep(Duration::from_millis(STAGGER_MS));
     }
     tracing::info!("startup apps done");
+}
+
+/// Tell a later explorer.exe of this sign-in that the startup apps already
+/// ran (see `explorer_core::startup::autostart_marker_subkeys`), so the
+/// explorer.exe fallback does not start them a second time.
+pub fn mark_autostart_done() {
+    // SAFETY: plain query.
+    let pid = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
+    let Some(session) = crate::process::session_of(pid) else {
+        tracing::warn!("no session id; autostart markers not written");
+        return;
+    };
+    for key in autostart_marker_subkeys(session) {
+        if !registry::create_volatile_key(Root::CurrentUser, &key) {
+            tracing::warn!(key = %key, "could not write autostart marker");
+        }
+    }
 }

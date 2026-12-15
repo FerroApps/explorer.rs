@@ -30,6 +30,16 @@ Once per sign-in the supervisor sets the `msgina: ShellReadyEvent` and
 the sign-in animation ends promptly). They are undocumented; if missing,
 nothing happens.
 
+### Starts the Store app host
+Once per sign-in, before the startup apps, the supervisor starts
+`%SystemRoot%\System32\ShellAppRuntime.exe` when it exists and is not
+running yet. Microsoft split it out of explorer.exe in Windows 11 builds
+from 2023 on; it hosts the "immersive shell" services that Store (UWP)
+apps need. Older builds do not have it, and then nothing happens
+(`ShellAppRuntime.exe not present` in `supervisor.*.log`). Whether it is
+enough for Settings and other Store apps to open is unverified (see
+Limitations). The idea comes from WinRust (MIT/Apache-2.0).
+
 ### Runs your startup apps
 Once per sign-in, after the taskbar is up (so tray icons appear), with
 300 ms between launches, in this order:
@@ -47,6 +57,13 @@ administrator rights are skipped (explorer.exe does not elevate them either).
 Every launch is logged in `supervisor.*.log`. Not processed: `HKLM\...\RunOnce`
 (needs admin rights), `Policies\Explorer\Run`, scheduled tasks and services
 (Windows runs those itself). Nothing of this runs in `--dev` mode.
+
+Before the first launch the supervisor creates the volatile keys
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\<session>\RunStuffHasBeenRun`
+and `...\StartupHasBeenRun`, as explorer.exe does. An explorer.exe started
+later in the same sign-in (crash-loop fallback, `Ctrl+Alt+Shift+E`,
+`--restore-explorer`) sees them and does not start every startup app a
+second time. The keys go away at sign-out.
 
 A restarted supervisor (crash, `Ctrl+Alt+Shift+R`) does **not** run startup
 apps again, nor does explorer.rs restarted by setup after an upgrade
@@ -100,6 +117,20 @@ without it they did nothing. In shell mode the taskbar registers these
 A shortcut another program already holds is skipped and logged
 (`cannot register shortcut` in `taskbar.*.log`).
 
+### Acts as the taskbar for Windows
+The taskbar registers itself as the "taskman" window (undocumented
+`SetTaskmanWindow`, what explorer.exe's taskbar does), on top of the shell
+hook (`RegisterShellHookWindow`) it always uses.
+
+### Keeps dialogs on screen
+explorer.exe places some dialogs it hosts (the "How do you want to open
+this file?" chooser, Properties, ...). Without it they can appear at the
+top-left corner or partly off the monitor. In shell mode the taskbar
+watches each window as it is shown and moves a normal top-level window
+that sticks out of its monitor back inside the work area. Maximised,
+minimised, tool and no-activate windows, windows at least as large as the
+work area and windows on no monitor at all are left alone.
+
 ### Detects sign-out and shutdown
 Nothing is restarted while the session ends, and components closing then are
 not counted as crashes.
@@ -109,7 +140,8 @@ not counted as crashes.
 - **Settings, Windows Security and other UWP apps do not open.** They need
   hosts that only explorer.exe starts (ShellExperienceHost,
   StartMenuExperienceHost); without them `ActivateApplication` never
-  returns. explorer.rs gives up after 15 s and cancels the call (logged as
+  returns. On Windows builds with `ShellAppRuntime.exe` explorer.rs starts
+  it (see above), which may lift this for some apps (unverified). explorer.rs gives up after 15 s and cancels the call (logged as
   "ActivateApplication did not return in time"). Packaged desktop apps
   (Minecraft's launcher, Claude, ...) start normally. Other replacement
   shells have the same limitation; this is why running alongside Explorer

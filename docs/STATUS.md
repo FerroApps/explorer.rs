@@ -79,7 +79,7 @@ linked per area.
 | Settings window `--settings` (native Win32 controls, bilingual, dark/light; saves only the changed keys with `toml_edit`, validated and written atomically; "Save and restart" uses the Ctrl+Alt+Shift+R path) (unverified on Windows) |
 | Config hot reload (2 s polling, per-component restart); `supervisor.file_search` (auto/on/off, HKLM `FileSearch`) |
 | Session-end detection (no restarts and no crash counting during sign-out) |
-| Shell mode: "shell ready" events; startup apps (Run, RunOnce, Startup folder, StartupApproved) |
+| Shell mode: "shell ready" events; startup apps (Run, RunOnce, Startup folder, StartupApproved); Explorer's per-session autostart markers; `ShellAppRuntime.exe` for Store apps; `SetTaskmanWindow`; off-screen dialogs moved back on screen (unverified on Windows) |
 | Supervisor: spawning, restart, job object kill-on-close, single instance, console attach |
 
 ### Desktop
