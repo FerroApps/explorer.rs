@@ -4,10 +4,11 @@
 
 use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
-    RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE,
-    KEY_WOW64_64KEY, REG_BINARY, REG_DWORD, REG_SAM_FLAGS, REG_VALUE_TYPE, RRF_NOEXPAND,
-    RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
+    RegQueryInfoKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+    KEY_SET_VALUE, KEY_WOW64_64KEY, REG_BINARY, REG_DWORD, REG_OPTION_VOLATILE, REG_SAM_FLAGS,
+    REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ,
+    RRF_RT_REG_SZ,
 };
 
 use crate::util::{from_wide, WideString};
@@ -236,6 +237,33 @@ pub fn delete_value(root: Root, subkey: &str, name: &str) -> bool {
     // SAFETY: valid key and name.
     let r = unsafe { RegDeleteValueW(key.0, n.pcwstr()) };
     r.is_ok() || r == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND
+}
+
+/// Create a volatile key (gone at the next sign-out or restart), with any
+/// missing parents created as normal keys. Returns true if the key exists
+/// afterwards (also when it already did).
+pub fn create_volatile_key(root: Root, subkey: &str) -> bool {
+    let p = WideString::new(subkey);
+    let mut k = HKEY::default();
+    // SAFETY: valid string and out-pointer; the key is closed by `Key`.
+    let r = unsafe {
+        RegCreateKeyExW(
+            root.hkey(),
+            p.pcwstr(),
+            None,
+            None,
+            REG_OPTION_VOLATILE,
+            KEY_SET_VALUE | root.view(),
+            None,
+            &mut k,
+            None,
+        )
+    };
+    if r.is_err() {
+        return false;
+    }
+    drop(Key(k));
+    true
 }
 
 /// Write a REG_BINARY value into an existing key. Returns true on success.

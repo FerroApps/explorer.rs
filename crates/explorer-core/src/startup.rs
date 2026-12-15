@@ -206,6 +206,23 @@ pub fn split_command(cmd: &str, exists: impl Fn(&str) -> bool) -> Option<Command
     })
 }
 
+/// Volatile per-session keys under HKCU that explorer.exe creates right
+/// before its own Run-keys pass (`RunStuffHasBeenRun`) and Startup-folder
+/// pass (`StartupHasBeenRun`). An explorer.exe started later in the same
+/// sign-in sees them and does not start the user's startup apps again.
+/// Shell mode creates them before running the startup apps itself, so the
+/// explorer.exe fallback (crash loop, Ctrl+Alt+Shift+E) does not start a
+/// second copy of every tray app. Not documented; observed behaviour, also
+/// relied on by other replacement shells (WinRust, MIT/Apache-2.0).
+pub fn autostart_marker_subkeys(session_id: u32) -> [String; 2] {
+    let base =
+        format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{session_id}");
+    [
+        format!(r"{base}\RunStuffHasBeenRun"),
+        format!(r"{base}\StartupHasBeenRun"),
+    ]
+}
+
 /// Should a file found in a Startup folder be launched?
 pub fn is_startup_folder_entry(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
@@ -215,6 +232,16 @@ pub fn is_startup_folder_entry(file_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autostart_markers_are_per_session() {
+        let one = autostart_marker_subkeys(1);
+        let two = autostart_marker_subkeys(2);
+        assert_ne!(one, two);
+        assert!(one.iter().all(|k| k.contains(r"Explorer\SessionInfo\1\")));
+        assert!(one[0].ends_with("RunStuffHasBeenRun"));
+        assert!(one[1].ends_with("StartupHasBeenRun"));
+    }
 
     #[test]
     fn approved_parsing() {

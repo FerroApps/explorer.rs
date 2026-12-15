@@ -40,6 +40,7 @@ pub mod shellpath;
 pub mod shellreg;
 pub mod start;
 pub mod startup;
+pub mod stray_window;
 pub mod supervisor;
 pub mod system_glyphs;
 pub mod taskbar_groups;
