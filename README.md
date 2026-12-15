@@ -37,7 +37,8 @@ Press **Ctrl+Alt+Shift+E** to start Windows Explorer, or use Start menu ->
   Windows Explorer
 - Optional shell replacement, with wallpaper desktop and startup apps
 - Fast file search (NTFS MFT/USN index)
-- English and Spanish
+- English and Spanish (follows Windows; `[general] language` overrides it).
+  To add a string, see [Language in the Start menu doc](docs/START-MENU.md#language).
 
 Configuration: Start menu -> "explorer.rs settings" (`explorer-rs.exe --settings`)
 opens a settings window; it edits `%APPDATA%\explorer-rs\config.toml` (see

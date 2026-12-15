@@ -534,7 +534,7 @@ impl Wizard {
         );
         let answers: [(u16, u16, &str); 2] = [
             (ID_R_UPD_YES, ID_L_UPD_YES, s("Yes", "Sí")),
-            (ID_R_UPD_NO, ID_L_UPD_NO, "No"),
+            (ID_R_UPD_NO, ID_L_UPD_NO, s("No", "No")),
         ];
         for (i, (rid, lid, label)) in answers.into_iter().enumerate() {
             let group = if i == 0 { WS_GROUP } else { WINDOW_STYLE(0) };

@@ -669,6 +669,10 @@ pub fn run(args: Args) -> i32 {
     // Explorer does this at start-up; without it minimized windows show
     // up as small title bars above the taskbar in shell mode.
     explorer_win::desktop::hide_minimized_windows();
+    if mode == RunMode::Shell {
+        // Without explorer.exe nobody places the dialogs it used to place.
+        explorer_win::stray::watch();
+    }
     let gfx = match Gfx::new() {
         Ok(g) => g,
         Err(e) => {
@@ -1372,6 +1376,11 @@ impl Handler for Controller {
                     };
                 }
                 self.hooks = Some(ShellHooks::install(hwnd));
+                if self.shared.mode == RunMode::Shell {
+                    // explorer.exe's taskbar holds this role; without it
+                    // nobody does.
+                    explorer_win::desktop::set_taskman_window(hwnd);
+                }
                 self.register_shell_keys(hwnd);
                 if self.shared.config.launcher.win_key_opens_launcher {
                     match WinKeyHook::install(hwnd, self.shared.mode == RunMode::Dev) {

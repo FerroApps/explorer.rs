@@ -48,6 +48,31 @@ pub fn set_shell_window(hwnd: HWND) -> bool {
     }
 }
 
+/// Register `hwnd` as the "taskman" window, what explorer.exe's taskbar
+/// is: Windows then asks it where a window minimises to
+/// (`HSHELL_GETMINRECT`) and treats minimised windows as belonging to a
+/// taskbar. Undocumented user32 export, resolved at run time; shell mode
+/// only (alongside explorer.exe its taskbar keeps the role). Adapted from
+/// WinRust's topbar (MIT OR Apache-2.0, Copyright (c) 2026 Lemxy).
+pub fn set_taskman_window(hwnd: HWND) -> bool {
+    type SetTaskmanWindowFn = unsafe extern "system" fn(HWND) -> i32;
+    // SAFETY: as for `set_shell_window`; the export, if present, has the
+    // signature BOOL SetTaskmanWindow(HWND).
+    unsafe {
+        let Ok(user32) = GetModuleHandleW(windows::core::w!("user32.dll")) else {
+            return false;
+        };
+        let Some(f) = GetProcAddress(user32, s!("SetTaskmanWindow")) else {
+            tracing::info!("SetTaskmanWindow is not exported; skipped");
+            return false;
+        };
+        let f: SetTaskmanWindowFn = std::mem::transmute(f);
+        let ok = f(hwnd) != 0;
+        tracing::info!(ok, "SetTaskmanWindow");
+        ok
+    }
+}
+
 /// Hide minimized windows instead of parking them as small title bars in
 /// the bottom-left corner. Windows does the latter unless the shell asks
 /// otherwise; explorer.exe sets `ARW_HIDE` at start-up, so in shell mode
