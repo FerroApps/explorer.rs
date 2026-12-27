@@ -20,7 +20,7 @@ Native, WebView-free Windows 11 shell: small native Rust programs (Start, Search
 - Branches: `feat/*` and `fix/*` from `development`, PR into `development`; `hotfix/*` from `main`, PR into `main`; release = PR `development` → `main`, merge commit only.
 - `main` and `development` are protected: no direct commits, no force push, no deletion; CI checks: see `.github/workflows/ci.yml` (jobs `linux`, `deny`, `windows`).
 - Versions are bumped only by `.github/workflows/version.yml`; files with the version: see `.github/version-files`.
-- Releases: `release.yml` builds the installer and portable zip on Windows and publishes a GitHub release on every commit to `main` (own versioning; it overlaps with `version.yml`, to be reconciled).
+- Releases: `release.yml` builds the installer and portable zip on Windows and publishes a GitHub release on every `vX.Y.Z` tag, which `version.yml` pushes after each bump on `main`.
 - Hooks in `.claude/` block commits when quick CI fails or the branch name is wrong, block pushes to protected branches and run full CI before finishing. In cloud sessions they also install dependencies at start and require the branch to be pushed at the end.
 - Cloud sessions: reachable (GitHub).
 - Linux CI does not build the Windows binaries; `ci.yml` has a separate Windows job.
