@@ -50,6 +50,31 @@ pub enum Placement {
     None,
 }
 
+/// First build of Windows 11 24H2.
+pub const WINDOWS_11_24H2_BUILD: u32 = 26100;
+
+/// Where Explorer puts the `WorkerW` that wallpaper apps (Wallpaper Engine,
+/// Lively, ...) parent their window to. The apps look where the running
+/// Windows version has it, so our desktop has to do the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopLayout {
+    /// Up to Windows 11 23H2: a top-level `WorkerW` holding
+    /// `SHELLDLL_DefView`, and right below it the top-level wallpaper
+    /// `WorkerW`.
+    Siblings,
+    /// Since Windows 11 24H2: `SHELLDLL_DefView` and, below it, the
+    /// wallpaper `WorkerW` are both children of `Progman`.
+    Nested,
+}
+
+/// The layout of Windows build `build` (`None`: unknown).
+pub fn desktop_layout(build: Option<u32>) -> DesktopLayout {
+    match build {
+        Some(b) if b >= WINDOWS_11_24H2_BUILD => DesktopLayout::Nested,
+        _ => DesktopLayout::Siblings,
+    }
+}
+
 fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let x0 = a.x.max(b.x);
     let y0 = a.y.max(b.y);
@@ -194,6 +219,15 @@ pub fn parse_rgb(s: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workerw_moved_into_progman_in_24h2() {
+        assert_eq!(desktop_layout(Some(19045)), DesktopLayout::Siblings);
+        assert_eq!(desktop_layout(Some(22631)), DesktopLayout::Siblings);
+        assert_eq!(desktop_layout(Some(26100)), DesktopLayout::Nested);
+        assert_eq!(desktop_layout(Some(26200)), DesktopLayout::Nested);
+        assert_eq!(desktop_layout(None), DesktopLayout::Siblings);
+    }
 
     const MON: Rect = Rect {
         x: 0.0,
