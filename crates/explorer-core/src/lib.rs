@@ -38,6 +38,7 @@ pub mod setup;
 pub mod shell_keys;
 pub mod shellpath;
 pub mod shellreg;
+pub mod snap;
 pub mod start;
 pub mod startup;
 pub mod stray_window;

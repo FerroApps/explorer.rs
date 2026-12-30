@@ -65,6 +65,8 @@ pub mod shortcut;
 #[cfg(windows)]
 pub mod single_instance;
 #[cfg(windows)]
+pub mod snap;
+#[cfg(windows)]
 pub mod startup;
 #[cfg(windows)]
 pub mod stray;

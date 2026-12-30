@@ -140,6 +140,7 @@ Back in a normal alongside setup (not shell mode).
 69. **Uninstall, keep data.** Uninstall from Installed apps with "Also remove my settings" unticked: files, shortcuts, tasks and the Installed apps entry are gone; `%APPDATA%\explorer-rs` is kept; Windows Explorer is the shell.
 70. **Uninstall, remove data.** Install again, then uninstall with the box ticked: both AppData folders are gone.
 71. **Silent install/uninstall.** `explorer-rs-setup.exe --silent --mode=none --file-search=off --updates=off`, then `echo %ERRORLEVEL%` is 0 and `reg query HKLM\Software\explorer-rs /v CheckUpdates` shows `0x0`; `explorer-rs-setup.exe --silent` again keeps `0x0`; `"C:\Program Files\explorer-rs\uninstall.exe" --uninstall --silent` returns 0 (not 3), and `setup.log` has no `*.old.0.old` names.
+71a. **Snap (shell mode).** Drag Notepad to the left and right edges, the four corners and the top edge: a translucent preview appears and on release it fills that half or quarter (not under the taskbar) or is maximised. Drag it away: it gets its size back. Resizing a window by its border up to the screen edge does not snap it. Esc during a drag does nothing.
 72. **Setup log.** `%ProgramData%\explorer-rs\setup.log` has an entry for every run and no unexplained errors.
 
 ## What to send back

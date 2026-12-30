@@ -131,6 +131,16 @@ that sticks out of its monitor back inside the work area. Maximised,
 minimised, tool and no-activate windows, windows at least as large as the
 work area and windows on no monitor at all are left alone.
 
+### Snaps windows to the screen edges
+Dragging a window to a screen edge works as with Explorer: left or right
+edge for half of the screen, near a corner for a quarter, the top edge to
+maximise. A translucent rectangle shows where the window will go, and
+dragging a snapped window away gives it its previous size back. It follows
+Windows' own switches (Settings > System > Multitasking > "Snap windows")
+and leaves alone what Windows arranged itself, windows that cannot be
+resized and elevated windows. Not provided: the snap layouts flyout, snap
+assist (choosing the window for the other half) and Win+arrow keys.
+
 ### Detects sign-out and shutdown
 Nothing is restarted while the session ends, and components closing then are
 not counted as crashes.
