@@ -61,9 +61,16 @@ Geometry is pure and tested: `explorer_core::taskbar_layout`,
   dropping a button among them moves that window, anywhere else the whole app
   (`taskbar_groups::drop_move`).
 - **Context menu** (bilingual): app name (new instance), Pin/Unpin,
-  Close window / Close all windows (n). Empty area: Task Manager, Taskbar
+  End task, Close window / Close all windows (n). Empty area: Task Manager, Taskbar
   settings, Restart taskbar, Quit explorer.rs (dev) / Sign out (shell).
   Clock and system glyphs add a settings shortcut at the top.
+- **End task** (`explorer_win::end_task`) ends the processes that own the
+  app's windows at once, like the Windows 11 option: unsaved work is lost.
+  Apps that share a process end together (browser windows and their web
+  apps). For a UWP app the app's process ends, not the shared
+  `ApplicationFrameHost.exe`. File Explorer and explorer.rs' own windows do
+  not offer it. Apps running as administrator cannot be ended; a message
+  says so.
 
 ## Window picker (thumbnails)
 

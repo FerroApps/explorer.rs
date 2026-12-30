@@ -17,6 +17,7 @@ pub mod config;
 pub mod crashlog;
 pub mod display;
 pub mod dump;
+pub mod end_task;
 pub mod filerank;
 pub mod flyout_layout;
 pub mod fsutil;
