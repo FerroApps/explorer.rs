@@ -27,7 +27,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use explorer_core::hotkey::{KeyAction, WinKeyDetector, VK_MASK};
+use explorer_core::hotkey::{KeyAction, WinKeyDetector, MASK_EXTRA_INFO, VK_MASK};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, SetThreadPriority,
@@ -325,6 +325,7 @@ fn send_mask_key() {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(VK_MASK as u16),
                 dwFlags: flags,
+                dwExtraInfo: MASK_EXTRA_INFO,
                 ..Default::default()
             },
         },
@@ -340,12 +341,14 @@ unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> 
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         seen(k.time);
         let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        let injected = k.flags.0 & LLKHF_INJECTED.0 != 0;
+        // Only our own mask key is skipped. Other injected input is real
+        // input: Sunshine and similar hosts send every key that way.
+        let own = k.flags.0 & LLKHF_INJECTED.0 != 0 && k.dwExtraInfo == MASK_EXTRA_INFO;
         WIN.with(|s| {
             if let Ok(mut guard) = s.try_borrow_mut() {
                 if let Some(st) = guard.as_mut() {
                     let was_down = st.detector.win_down();
-                    let action = st.detector.on_key(k.vkCode, down, injected);
+                    let action = st.detector.on_key(k.vkCode, down, own);
                     if st.mask && !was_down && st.detector.win_down() {
                         // Win went down: mask it now, from the thread's
                         // loop once this callback has returned. SendInput
