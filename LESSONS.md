@@ -82,6 +82,12 @@ Non-obvious findings. Add an entry whenever something surprises you.
   apps are fine. Every blocked call kept a thread forever until it got a
   time limit and `CoCancelCall` (the calling thread must have called
   `CoEnableCallCancellation`).
+- **`ShellAppRuntime.exe` must own the shell window.** It hosts those
+  services without Explorer, but it exits at once (code 2) if another
+  process already holds `GetShellWindow`. Started from the shell duties it
+  lost the race to our desktop by 16 ms and every Store app stayed dead,
+  while the log said "started ShellAppRuntime.exe". Start it before the
+  components and check that it took the window, not only that it spawned.
 - **Low-level hooks do not see input to elevated windows.** The Win key
   watchdog read that as "hooks removed" and reinstalled them (several
   times a day in the logs). It now checks whether the foreground process
