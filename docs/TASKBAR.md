@@ -27,8 +27,10 @@ Geometry is pure and tested: `explorer_core::taskbar_layout`,
 - **Grouping** (`taskbar.combine = "always"`, default): one button per app.
   Group key = the window's AppUserModelID if it has one, else the process
   image path (case-insensitive), else the window itself.
-  `combine = "never"`: one button per window (labels optional with
-  `button_labels`).
+  `combine = "never"`: one button per window.
+- **Labels** (`button_labels = true`): apps with open windows show the window
+  title next to the icon; pinned apps that are not running stay icon-only.
+  When space runs out the labelled buttons shrink first.
 - **Pins** come first, in pin order (`%LOCALAPPDATA%\explorer-rs\taskbar-pins.toml`,
   shared with the Start menu, re-read when its modification time changes;
   seeded once with `DEFAULT_TASKBAR_PIN_IDS` when the app catalog is first

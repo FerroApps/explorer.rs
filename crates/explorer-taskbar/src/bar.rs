@@ -18,7 +18,9 @@ use explorer_core::layout::Rect;
 use explorer_core::power_menu::{self, PowerMenuAction};
 use explorer_core::supervisor::{EXIT_RESTART, EXIT_SHUTDOWN_ALL};
 use explorer_core::system_glyphs::{self as sg, NetKind};
-use explorer_core::taskbar_groups::{self as groups, button_label, AppButton, GroupClick};
+use explorer_core::taskbar_groups::{
+    self as groups, button_label, has_label, AppButton, GroupClick,
+};
 use explorer_core::taskbar_layout::{self, Hit, TaskbarLayout, TaskbarSpec};
 use explorer_core::tray::{IconKey, TrayButton};
 use explorer_core::tray_promotion;
@@ -683,12 +685,15 @@ impl Bar {
         let (tray, tray_hidden) = self.tray_items();
         let system = system_items(&self.shared);
         let t = &self.shared.config.taskbar;
+        let labelled: Vec<bool> = buttons
+            .iter()
+            .map(|b| has_label(b, t.button_labels))
+            .collect();
         let layout = taskbar_layout::layout(&TaskbarSpec {
             width: (rc.right - rc.left) as f32,
             height: (rc.bottom - rc.top) as f32,
             scale: self.scale(),
-            n_buttons: buttons.len(),
-            labels: t.button_labels,
+            labelled: &labelled,
             button_width: t.button_width as f32,
             centered: self.shared.centered.get(),
             tray_icons: tray.len(),
@@ -955,7 +960,8 @@ impl Bar {
                 }
                 let icon_size = 24.0 * s;
                 let icon = icons.get(i).cloned().flatten();
-                let icon_r = if labels {
+                let labelled = has_label(b, labels);
+                let icon_r = if labelled {
                     Rect::new(
                         ir.x + 8.0 * s,
                         ir.y + (ir.h - icon_size) / 2.0,
@@ -984,7 +990,7 @@ impl Bar {
                         );
                     }
                 }
-                if labels {
+                if labelled {
                     let tx = icon_r.right() + 8.0 * s;
                     p.text(
                         label_texts.get(i).map(String::as_str).unwrap_or(""),

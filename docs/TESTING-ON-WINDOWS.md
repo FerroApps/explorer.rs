@@ -62,7 +62,7 @@ Everything runs next to explorer.exe (dev mode as started by the installer, or `
 26. **Minimized card.** Minimize one Notepad and hover: its card shows a thumbnail or icon + title (note which).
 27. **Pin and unpin.** Right-click Edge: menu offers open, "Unpin from taskbar", "Close window" (Spanish: Desanclar de la barra de tareas, Cerrar ventana). Unpin, check the file, re-pin via a running window's menu. Pin an app from the Start menu: it appears within ~2 s.
 28. **Drag reorder.** Drag a pinned button past another and release: order changes and persists after restarting the taskbar.
-29. **combine = never.** Set `combine = "never"` under `[taskbar]` in config.toml and restart the taskbar: one button per window.
+29. **combine = never.** Set `combine = "never"` under `[taskbar]` in config.toml and restart the taskbar: one button per window. With `button_labels = true` open apps show their window title and pinned apps that are not open show only the icon.
 30. **App overflow.** Open ~40 windows (or use a small bar): a "..." button appears; its list activates/launches correctly.
 31. **Tray icons.** Icons of running apps (volume, network, OneDrive, Steam...) appear at the right; left- and right-click an app icon (e.g. OneDrive): its window or menu opens; explorer's own tray keeps working. If anything misbehaves set `[tray] intercept_in_dev_mode = false` and report it.
 32. **Tray promotion and overflow.** Icons promoted in Settings -> Personalization -> Taskbar -> Other system tray icons are on the bar; others are behind `^`. Toggle one in Settings: it moves within ~5 s. Left/right/double-click icons inside the flyout. `tray.show_all = true` puts all icons on the bar.

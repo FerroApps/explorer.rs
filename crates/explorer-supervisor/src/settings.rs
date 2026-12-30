@@ -284,8 +284,8 @@ pub const SECTIONS: &[Section] = &[
                 "taskbar.button_labels",
                 t("Show window titles", "Mostrar títulos de ventana"),
                 t(
-                    "Show window titles next to the icons (off = icons only, like Windows 11).",
-                    "Mostrar los títulos junto a los iconos (desactivado = solo iconos, como Windows 11).",
+                    "Show window titles next to the icons of open apps; pinned apps that are not open stay icon-only (off = icons only, like Windows 11).",
+                    "Mostrar los títulos junto a los iconos de las aplicaciones abiertas; las ancladas sin abrir muestran solo el icono (desactivado = solo iconos, como Windows 11).",
                 ),
                 Kind::Bool,
             ),

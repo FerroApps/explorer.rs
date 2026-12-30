@@ -244,6 +244,13 @@ pub fn build_buttons(
     out
 }
 
+/// Whether a button shows a label when labels are enabled: apps with open
+/// windows do, pinned apps that are not running are only an icon (like
+/// Windows).
+pub fn has_label(b: &AppButton, labels: bool) -> bool {
+    labels && b.is_running()
+}
+
 /// Label shown next to the icon when labels are enabled: the window title
 /// for single-window buttons, the app name otherwise.
 pub fn button_label(b: &AppButton, title_of: impl Fn(u64) -> Option<String>) -> String {
@@ -579,6 +586,21 @@ mod tests {
             Combine::Always,
         );
         assert_eq!(button_label(&b[0], |_| None), "w1");
+    }
+
+    #[test]
+    fn only_running_apps_get_a_label() {
+        let pins = [
+            pin("Open", Some("Open"), None),
+            pin("Closed", Some("Closed"), None),
+        ];
+        let ws = [win(1, Some("Open"), None), win(2, None, Some("a"))];
+        for combine in [Combine::Always, Combine::Never] {
+            let b = build_buttons(&pins, &ws, None, combine);
+            let on: Vec<bool> = b.iter().map(|b| has_label(b, true)).collect();
+            assert_eq!(on, [true, false, true]);
+            assert!(!b.iter().any(|b| has_label(b, false)));
+        }
     }
 
     #[test]
