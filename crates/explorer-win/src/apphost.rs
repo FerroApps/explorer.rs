@@ -108,7 +108,11 @@ fn start(session_ending: Arc<dyn Fn() -> bool + Send + Sync>, restarts: u32) -> 
     let Some(child) = wait_for_claim(child) else {
         return false;
     };
-    tracing::info!(pid, ms = started.elapsed().as_millis() as u64, "started ShellAppRuntime.exe");
+    tracing::info!(
+        pid,
+        ms = started.elapsed().as_millis() as u64,
+        "started ShellAppRuntime.exe"
+    );
     watch(child, started, session_ending, restarts);
     true
 }
@@ -150,7 +154,12 @@ fn watch(
             let status = child.wait();
             let uptime = started.elapsed();
             let ending = session_ending();
-            tracing::info!(?status, secs = uptime.as_secs(), ending, "ShellAppRuntime.exe exited");
+            tracing::info!(
+                ?status,
+                secs = uptime.as_secs(),
+                ending,
+                "ShellAppRuntime.exe exited"
+            );
             if app_runtime::should_restart(uptime, restarts, ending) {
                 start(session_ending, restarts + 1);
             }
