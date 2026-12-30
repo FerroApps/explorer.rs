@@ -371,7 +371,12 @@ fn send_masked_key_up(vk: u16) {
 fn request_masked_key_up(vk: u32) -> bool {
     // SAFETY: posting to this (the hook) thread.
     unsafe {
-        PostThreadMessageW(GetCurrentThreadId(), WM_MASKED_UP, WPARAM(vk as usize), LPARAM(0))
+        PostThreadMessageW(
+            GetCurrentThreadId(),
+            WM_MASKED_UP,
+            WPARAM(vk as usize),
+            LPARAM(0),
+        )
     }
     .is_ok()
 }
