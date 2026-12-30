@@ -801,7 +801,11 @@ fn create_desktop(
     lang: Lang,
     factory: ID2D1Factory,
 ) -> anyhow::Result<HWND> {
-    window::register_class(class, None);
+    // Window classes belong to a process: Explorer's own "WorkerW" and
+    // "SHELLDLL_DefView" are not ours to create windows of.
+    for class in [class, "WorkerW", "SHELLDLL_DefView"] {
+        window::register_class(class, None);
+    }
     let screen = explorer_win::desktop::virtual_screen();
     window::create(
         CreateParams {

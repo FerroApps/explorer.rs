@@ -293,6 +293,15 @@ Non-obvious findings. Add an entry whenever something surprises you.
   paints the wallpaper gives them nothing to attach to, so they silently
   fail. Answer the message with that layout, and do not paint over the
   app's window once it is inside.
+- **Window classes are per process.** The first `WorkerW` support created
+  windows of the classes `WorkerW` and `SHELLDLL_DefView` without
+  registering them, assuming Windows has them. They are Explorer's, so
+  `CreateWindowExW` failed, the log said "cannot create WorkerW" and
+  wallpaper apps left the default background. It compiled and passed CI:
+  test window code by creating the windows (the Windows CI job can).
+- **24H2 moved the wallpaper `WorkerW` into `Progman`.** Up to 23H2 it is a
+  top-level window; since build 26100 it and `SHELLDLL_DefView` are children
+  of `Progman`. Wallpaper apps look where the running build has it.
 - **Explorer hides minimized windows; without it Windows parks them.**
   With no explorer.exe, a minimized window shows up as a small title bar
   in the bottom-left corner of the work area (seen with a game launcher in
