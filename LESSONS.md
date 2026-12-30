@@ -20,6 +20,11 @@ Non-obvious findings. Add an entry whenever something surprises you.
 - **Lone Win key suppression:** swallowing the Win key-up confuses the system's
   key state. Injecting an unassigned VK (0xE8) between Win-down and Win-up
   makes Windows see a chord, so Start does not open, and nothing is swallowed.
+- **Injected input is not always ours.** The Win key detector used to skip
+  every `LLKHF_INJECTED` event to ignore its own mask key, which made the Win
+  key dead when streaming through Sunshine (it injects every key with
+  `SendInput`). Our mask key now carries a `dwExtraInfo` tag and only that
+  is skipped; other injected input counts as real input.
 - **GUI-subsystem binaries and consoles:** `windows_subsystem = "windows"`
   avoids console flashes when Winlogon/the supervisor start us, but `>`
   redirection and console output become unreliable. Diagnostics take
