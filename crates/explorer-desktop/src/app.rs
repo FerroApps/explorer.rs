@@ -11,7 +11,9 @@ use explorer_core::i18n::{tr, Lang};
 use explorer_core::ipc::RunMode;
 use explorer_core::layout::Rect;
 use explorer_core::paths::AppPaths;
-use explorer_core::wallpaper::{decode_size, place, virtual_screen, Placement};
+use explorer_core::wallpaper::{
+    decode_size, desktop_layout, place, virtual_screen, DesktopLayout, Placement,
+};
 use explorer_win::util::{ComApartment, WideString};
 use explorer_win::wallpaper::{self, Decoded, Settings};
 use explorer_win::window::{self, CreateParams, Handler};
@@ -244,13 +246,14 @@ impl Surface {
     }
 }
 
-/// The `WorkerW` windows wallpaper apps look for after `WM_SPAWN_WORKERW`,
-/// laid out like Explorer does: a window holding `SHELLDLL_DefView`, and
-/// right below it in the z-order a full-screen `WorkerW` that the app
-/// parents its window to. Both sit above our "Progman".
+/// The windows wallpaper apps look for after `WM_SPAWN_WORKERW`, laid out
+/// like Explorer does on this Windows build ([`DesktopLayout`]): one that is
+/// or holds `SHELLDLL_DefView`, and right below it in the z-order a
+/// full-screen `WorkerW` that the app parents its window to.
 struct Workers {
-    /// Hidden, empty window holding the `SHELLDLL_DefView` child (we have
-    /// no desktop icons; it only marks the spot for the apps' lookup).
+    /// Hidden and empty (we have no desktop icons; it only marks the spot
+    /// for the apps' lookup). `Siblings`: a top-level `WorkerW` holding the
+    /// `SHELLDLL_DefView`; `Nested`: the `SHELLDLL_DefView` itself.
     icons: HWND,
     /// Full-screen window that hosts the app's wallpaper window.
     wallpaper: HWND,
@@ -275,6 +278,21 @@ impl Handler for Inert {
             _ => None,
         }
     }
+}
+
+/// Create the hidden, empty `SHELLDLL_DefView` inside `parent`.
+fn create_defview(parent: HWND) -> anyhow::Result<HWND> {
+    window::create(
+        CreateParams {
+            class: "SHELLDLL_DefView",
+            title: "",
+            style: WS_CHILD,
+            ex_style: WINDOW_EX_STYLE(0),
+            rect: RECT::default(),
+            parent: Some(parent),
+        },
+        Box::new(Inert),
+    )
 }
 
 /// Handler for the wallpaper `WorkerW`: painting is done by the desktop.
@@ -349,6 +367,9 @@ struct Desktop {
     lang: Lang,
     factory: ID2D1Factory,
     surface: Surface,
+    layout: DesktopLayout,
+    /// Our `SHELLDLL_DefView` child (`DesktopLayout::Nested` only).
+    defview: Option<HWND>,
     /// Created on the first `WM_SPAWN_WORKERW` (shell mode only).
     workers: Option<Workers>,
     settings: Settings,
@@ -360,6 +381,21 @@ struct Desktop {
 }
 
 impl Desktop {
+    /// Where the wallpaper `WorkerW` goes, in the coordinates its position
+    /// is set in: the screen's, or ours when it is our child.
+    fn worker_rect(&self) -> RECT {
+        let r = self.screen;
+        match self.layout {
+            DesktopLayout::Siblings => r,
+            DesktopLayout::Nested => RECT {
+                left: 0,
+                top: 0,
+                right: r.right - r.left,
+                bottom: r.bottom - r.top,
+            },
+        }
+    }
+
     fn refresh_geometry(&mut self) {
         self.screen = explorer_win::desktop::virtual_screen();
         let (ox, oy) = (self.screen.left as f32, self.screen.top as f32);
@@ -375,6 +411,7 @@ impl Desktop {
             })
             .collect();
         let r = self.screen;
+        let wr = self.worker_rect();
         if let Some(w) = &mut self.workers {
             // SAFETY: our own window; the wallpaper app positions its child
             // in this window's client coordinates.
@@ -382,10 +419,10 @@ impl Desktop {
                 SetWindowPos(
                     w.wallpaper,
                     None,
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
+                    wr.left,
+                    wr.top,
+                    wr.right - wr.left,
+                    wr.bottom - wr.top,
                     SWP_NOACTIVATE | SWP_NOZORDER,
                 )
             };
@@ -415,7 +452,7 @@ impl Desktop {
         if self.workers.is_none() {
             match self.create_workers() {
                 Ok(w) => {
-                    tracing::info!("WorkerW created for a wallpaper app");
+                    tracing::info!(layout = ?self.layout, "WorkerW created for a wallpaper app");
                     self.workers = Some(w);
                 }
                 Err(e) => {
@@ -425,11 +462,13 @@ impl Desktop {
             }
         }
         let Some(w) = &self.workers else { return };
-        let r = self.screen;
+        let r = self.worker_rect();
         let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         // Bottom-most first: icons host, then wallpaper, then us, leaves
         // (top to bottom) icons host > wallpaper WorkerW > Progman, which is
-        // where FindWindowEx(NULL, host, "WorkerW") looks.
+        // where FindWindowEx(NULL, host, "WorkerW") looks. Nested: the same
+        // order among Progman's children, for
+        // FindWindowEx(Progman, NULL, "WorkerW").
         // SAFETY: our own windows.
         unsafe {
             let _ = SetWindowPos(w.icons, Some(HWND_BOTTOM), 0, 0, 0, 0, keep);
@@ -447,43 +486,46 @@ impl Desktop {
     }
 
     fn create_workers(&self) -> anyhow::Result<Workers> {
-        let r = self.screen;
-        let none = RECT::default();
-        let icons = window::create(
+        let (icons, style, ex_style, parent) = match self.layout {
+            DesktopLayout::Siblings => {
+                let ex_style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                let icons = window::create(
+                    CreateParams {
+                        class: "WorkerW",
+                        title: "",
+                        style: WS_POPUP | WS_CLIPCHILDREN,
+                        ex_style,
+                        rect: RECT::default(),
+                        parent: None,
+                    },
+                    Box::new(Inert),
+                )?;
+                if let Err(e) = create_defview(icons) {
+                    // SAFETY: our own window.
+                    let _ = unsafe { DestroyWindow(icons) };
+                    return Err(e);
+                }
+                (icons, WS_POPUP, ex_style, None)
+            }
+            DesktopLayout::Nested => {
+                let icons = match self.defview {
+                    Some(d) => d,
+                    None => create_defview(self.hwnd)?,
+                };
+                (icons, WS_CHILD, WINDOW_EX_STYLE(0), Some(self.hwnd))
+            }
+        };
+        let made = window::create(
             CreateParams {
                 class: "WorkerW",
                 title: "",
-                style: WS_POPUP | WS_CLIPCHILDREN,
-                ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                rect: none,
-                parent: None,
+                style: style | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                ex_style,
+                rect: self.worker_rect(),
+                parent,
             },
-            Box::new(Inert),
-        )?;
-        let made = window::create(
-            CreateParams {
-                class: "SHELLDLL_DefView",
-                title: "",
-                style: WS_CHILD,
-                ex_style: WINDOW_EX_STYLE(0),
-                rect: none,
-                parent: Some(icons),
-            },
-            Box::new(Inert),
-        )
-        .and_then(|_| {
-            window::create(
-                CreateParams {
-                    class: "WorkerW",
-                    title: "",
-                    style: WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                    ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                    rect: r,
-                    parent: None,
-                },
-                Box::new(WallpaperWorker { desktop: self.hwnd }),
-            )
-        });
+            Box::new(WallpaperWorker { desktop: self.hwnd }),
+        );
         match made {
             Ok(wallpaper) => Ok(Workers {
                 icons,
@@ -491,8 +533,10 @@ impl Desktop {
                 surface: Surface::default(),
             }),
             Err(e) => {
-                // SAFETY: our own window (its child goes with it).
-                let _ = unsafe { DestroyWindow(icons) };
+                if self.defview != Some(icons) {
+                    // SAFETY: our own window (its child goes with it).
+                    let _ = unsafe { DestroyWindow(icons) };
+                }
                 Err(e)
             }
         }
@@ -659,6 +703,13 @@ impl Handler for Desktop {
             WM_CREATE => {
                 self.refresh_geometry();
                 self.reload(true);
+                if self.layout == DesktopLayout::Nested {
+                    // Explorer's is there before any app asks for a WorkerW.
+                    match create_defview(hwnd) {
+                        Ok(d) => self.defview = Some(d),
+                        Err(e) => tracing::warn!(error = %e, "cannot create SHELLDLL_DefView"),
+                    }
+                }
                 Some(LRESULT(0))
             }
             WM_ERASEBKGND => Some(LRESULT(1)),
@@ -742,6 +793,45 @@ impl Handler for Desktop {
     }
 }
 
+/// Register the window classes and create the (hidden) desktop window.
+fn create_desktop(
+    class: &str,
+    title: &str,
+    layout: DesktopLayout,
+    lang: Lang,
+    factory: ID2D1Factory,
+) -> anyhow::Result<HWND> {
+    // Window classes belong to a process: Explorer's own "WorkerW" and
+    // "SHELLDLL_DefView" are not ours to create windows of.
+    for class in [class, "WorkerW", "SHELLDLL_DefView"] {
+        window::register_class(class, None);
+    }
+    let screen = explorer_win::desktop::virtual_screen();
+    window::create(
+        CreateParams {
+            class,
+            title,
+            style: WS_POPUP | WS_CLIPCHILDREN,
+            ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            rect: screen,
+            parent: None,
+        },
+        Box::new(Desktop {
+            hwnd: HWND::default(),
+            lang,
+            factory,
+            surface: Surface::default(),
+            layout,
+            defview: None,
+            workers: None,
+            settings: wallpaper::settings(),
+            image: None,
+            screen,
+            monitors: Vec::new(),
+        }),
+    )
+}
+
 pub fn run(args: Args) -> i32 {
     let paths = AppPaths::from_env();
     let _ = paths.ensure();
@@ -789,30 +879,17 @@ pub fn run(args: Args) -> i32 {
     } else {
         ("ExplorerRs.Desktop", "explorer.rs desktop")
     };
-    window::register_class(class, None);
-    let screen = explorer_win::desktop::virtual_screen();
+    // Next to Explorer nobody asks us for a WorkerW, and a second
+    // SHELLDLL_DefView would only confuse the apps' lookup.
+    let build = explorer_win::registry::windows_build();
+    let layout = if shell {
+        desktop_layout(build)
+    } else {
+        DesktopLayout::Siblings
+    };
+    tracing::info!(?build, ?layout, "desktop window layout");
     let lang = explorer_win::theme::ui_lang(config.general.language);
-    let hwnd = match window::create(
-        CreateParams {
-            class,
-            title,
-            style: WS_POPUP | WS_CLIPCHILDREN,
-            ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            rect: screen,
-            parent: None,
-        },
-        Box::new(Desktop {
-            hwnd: HWND::default(),
-            lang,
-            factory,
-            surface: Surface::default(),
-            workers: None,
-            settings: wallpaper::settings(),
-            image: None,
-            screen,
-            monitors: Vec::new(),
-        }),
-    ) {
+    let hwnd = match create_desktop(class, title, layout, lang, factory) {
         Ok(h) => h,
         Err(e) => {
             tracing::error!(error = %e, "cannot create desktop window");
@@ -830,4 +907,106 @@ pub fn run(args: Args) -> i32 {
     let code = window::exit_code();
     tracing::info!(code, loop_code, "desktop exiting");
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use explorer_win::windows::core::{w, BOOL};
+    use explorer_win::windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, FindWindowExW, GetClientRect, GetWindowThreadProcessId, SendMessageW,
+        GW_HWNDPREV,
+    };
+
+    fn desktop(class: &str, layout: DesktopLayout) -> HWND {
+        // SAFETY: factory creation with valid enum values.
+        let factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
+            .expect("Direct2D factory");
+        create_desktop(class, "", layout, Lang::En, factory).expect("desktop window")
+    }
+
+    fn ask_for_workerw(desktop: HWND) {
+        // SAFETY: our own window on this thread.
+        unsafe {
+            SendMessageW(
+                desktop,
+                WM_SPAWN_WORKERW,
+                Some(WPARAM(0xD)),
+                Some(LPARAM(1)),
+            )
+        };
+    }
+
+    /// The top-level window of this process that holds a `SHELLDLL_DefView`,
+    /// found the way wallpaper apps do on the classic layout.
+    fn classic_icons_host() -> Option<HWND> {
+        unsafe extern "system" fn look(hwnd: HWND, out: LPARAM) -> BOOL {
+            // SAFETY: plain queries; `out` points to the caller's local.
+            unsafe {
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid == std::process::id()
+                    && window_class_is_workerw(hwnd)
+                    && FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), None).is_ok()
+                {
+                    *(out.0 as *mut Option<HWND>) = Some(hwnd);
+                }
+            }
+            true.into()
+        }
+        let mut found: Option<HWND> = None;
+        // SAFETY: the callback only writes through the pointer to `found`.
+        let _ = unsafe { EnumWindows(Some(look), LPARAM(&mut found as *mut _ as isize)) };
+        found
+    }
+
+    fn window_class_is_workerw(hwnd: HWND) -> bool {
+        let mut buf = [0u16; 32];
+        // SAFETY: valid buffer.
+        let n = unsafe {
+            explorer_win::windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut buf)
+        };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize]) == "WorkerW"
+    }
+
+    fn client_size(hwnd: HWND) -> (i32, i32) {
+        let mut r = RECT::default();
+        // SAFETY: valid out-pointer.
+        unsafe { GetClientRect(hwnd, &mut r) }.expect("client rect");
+        (r.right, r.bottom)
+    }
+
+    #[test]
+    fn classic_layout_offers_a_workerw_below_the_icons_window() {
+        let desk = desktop("ExplorerRs.TestDesktopClassic", DesktopLayout::Siblings);
+        ask_for_workerw(desk);
+        let host = classic_icons_host().expect("window holding SHELLDLL_DefView");
+        // SAFETY: plain queries on live windows, then our own is destroyed.
+        unsafe {
+            let worker = FindWindowExW(None, Some(host), w!("WorkerW"), None)
+                .expect("WorkerW below the icons window");
+            assert!(IsWindowVisible(worker).as_bool());
+            assert_eq!(client_size(worker), client_size(desk));
+            let _ = DestroyWindow(desk);
+        }
+    }
+
+    #[test]
+    fn nested_layout_offers_a_workerw_inside_progman_below_the_defview() {
+        let desk = desktop("ExplorerRs.TestDesktopNested", DesktopLayout::Nested);
+        // SAFETY: plain queries on live windows, then our own is destroyed.
+        unsafe {
+            let defview = FindWindowExW(Some(desk), None, w!("SHELLDLL_DefView"), None)
+                .expect("SHELLDLL_DefView exists before any request");
+            ask_for_workerw(desk);
+            // Asking again must not add a second one.
+            ask_for_workerw(desk);
+            let worker = FindWindowExW(Some(desk), None, w!("WorkerW"), None)
+                .expect("WorkerW inside the desktop");
+            assert!(FindWindowExW(Some(desk), Some(worker), w!("WorkerW"), None).is_err());
+            assert_eq!(GetWindow(worker, GW_HWNDPREV).ok(), Some(defview));
+            assert_eq!(client_size(worker), client_size(desk));
+            let _ = DestroyWindow(desk);
+        }
+    }
 }

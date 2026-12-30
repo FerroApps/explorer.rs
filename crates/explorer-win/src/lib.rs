@@ -27,6 +27,8 @@ pub mod dialog;
 #[cfg(windows)]
 pub mod dpi;
 #[cfg(windows)]
+pub mod end_task;
+#[cfg(windows)]
 pub mod gfx;
 #[cfg(windows)]
 pub mod http;
@@ -64,6 +66,8 @@ pub mod shellreg;
 pub mod shortcut;
 #[cfg(windows)]
 pub mod single_instance;
+#[cfg(windows)]
+pub mod snap;
 #[cfg(windows)]
 pub mod startup;
 #[cfg(windows)]

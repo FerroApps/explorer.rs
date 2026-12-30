@@ -20,6 +20,11 @@ Non-obvious findings. Add an entry whenever something surprises you.
 - **Lone Win key suppression:** swallowing the Win key-up confuses the system's
   key state. Injecting an unassigned VK (0xE8) between Win-down and Win-up
   makes Windows see a chord, so Start does not open, and nothing is swallowed.
+- **Injected input is not always ours.** The Win key detector used to skip
+  every `LLKHF_INJECTED` event to ignore its own mask key, which made the Win
+  key dead when streaming through Sunshine (it injects every key with
+  `SendInput`). Our mask key now carries a `dwExtraInfo` tag and only that
+  is skipped; other injected input counts as real input.
 - **GUI-subsystem binaries and consoles:** `windows_subsystem = "windows"`
   avoids console flashes when Winlogon/the supervisor start us, but `>`
   redirection and console output become unreliable. Diagnostics take
@@ -82,6 +87,12 @@ Non-obvious findings. Add an entry whenever something surprises you.
   apps are fine. Every blocked call kept a thread forever until it got a
   time limit and `CoCancelCall` (the calling thread must have called
   `CoEnableCallCancellation`).
+- **`ShellAppRuntime.exe` must own the shell window.** It hosts those
+  services without Explorer, but it exits at once (code 2) if another
+  process already holds `GetShellWindow`. Started from the shell duties it
+  lost the race to our desktop by 16 ms and every Store app stayed dead,
+  while the log said "started ShellAppRuntime.exe". Start it before the
+  components and check that it took the window, not only that it spawned.
 - **Low-level hooks do not see input to elevated windows.** The Win key
   watchdog read that as "hooks removed" and reinstalled them (several
   times a day in the logs). It now checks whether the foreground process
@@ -293,6 +304,15 @@ Non-obvious findings. Add an entry whenever something surprises you.
   paints the wallpaper gives them nothing to attach to, so they silently
   fail. Answer the message with that layout, and do not paint over the
   app's window once it is inside.
+- **Window classes are per process.** The first `WorkerW` support created
+  windows of the classes `WorkerW` and `SHELLDLL_DefView` without
+  registering them, assuming Windows has them. They are Explorer's, so
+  `CreateWindowExW` failed, the log said "cannot create WorkerW" and
+  wallpaper apps left the default background. It compiled and passed CI:
+  test window code by creating the windows (the Windows CI job can).
+- **24H2 moved the wallpaper `WorkerW` into `Progman`.** Up to 23H2 it is a
+  top-level window; since build 26100 it and `SHELLDLL_DefView` are children
+  of `Progman`. Wallpaper apps look where the running build has it.
 - **Explorer hides minimized windows; without it Windows parks them.**
   With no explorer.exe, a minimized window shows up as a small title bar
   in the bottom-left corner of the work area (seen with a game launcher in

@@ -13,6 +13,10 @@ pub const VK_LWIN: u32 = 0x5B;
 pub const VK_RWIN: u32 = 0x5C;
 /// Unassigned virtual-key code used as the mask key (0xE8 per WinUser.h).
 pub const VK_MASK: u32 = 0xE8;
+/// `dwExtraInfo` tag on the mask key we inject, so the hook can tell our own
+/// events apart from input injected by others (game-streaming hosts such as
+/// Sunshine, remote-control tools, on-screen keyboards), which is real input.
+pub const MASK_EXTRA_INFO: usize = 0x4558_5253; // "EXRS"
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
@@ -37,10 +41,13 @@ impl WinKeyDetector {
         vk == VK_LWIN || vk == VK_RWIN
     }
 
-    /// Feed one keyboard event. `injected` events (including our own mask
-    /// key) are ignored so they cannot confuse the state machine.
-    pub fn on_key(&mut self, vk: u32, down: bool, injected: bool) -> KeyAction {
-        if injected {
+    /// Feed one keyboard event. `own` marks events we injected ourselves (the
+    /// mask key): they are ignored so they cannot confuse the state machine.
+    /// Input injected by other programs is handled like hardware input: a
+    /// streaming host (Sunshine, Moonlight clients) delivers every key that
+    /// way, so ignoring it would make the Win key dead in those sessions.
+    pub fn on_key(&mut self, vk: u32, down: bool, own: bool) -> KeyAction {
+        if own {
             return KeyAction::Pass;
         }
         match (Self::is_win(vk), down) {
@@ -136,6 +143,24 @@ mod tests {
         d.on_key(VK_LWIN, true, false);
         d.on_key(0x2C, false, false);
         assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::Pass);
+    }
+
+    #[test]
+    fn other_programs_injected_input_counts() {
+        // A streaming host injects every key: a lone Win tap must still
+        // trigger, and a Win+E chord must still not.
+        let mut d = WinKeyDetector::new();
+        d.on_key(VK_LWIN, true, false);
+        assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::MaskAndTrigger);
+        d.on_key(VK_LWIN, true, false);
+        d.on_key(0x45, true, false);
+        d.on_key(0x45, false, false);
+        assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::Pass);
+        // Our own mask key between Win down and up does not chord it.
+        d.on_key(VK_LWIN, true, false);
+        d.on_key(VK_MASK, true, true);
+        d.on_key(VK_MASK, false, true);
+        assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::MaskAndTrigger);
     }
 
     #[test]

@@ -45,6 +45,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace
+      - name: Snap windows without explorer.exe
+        run: |
+          Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' AutoRestartShell 0
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+          cargo test -p explorer-win --test snap_drag -- --ignored --nocapture
       - run: cargo build --release --workspace
       - uses: actions/upload-artifact@v4
         with:

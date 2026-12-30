@@ -6,6 +6,7 @@
 //! button order stable (new windows are appended, like Windows does) and
 //! tracks the active window. It is pure and fully unit-tested.
 
+use crate::taskbar_groups::move_next_to;
 use crate::window_filter::{FilterRules, WindowInfo};
 
 /// Events produced by the Win32 layer.
@@ -154,6 +155,16 @@ impl TaskbarModel {
         }
     }
 
+    /// Move window `hwnd` right before `target` (behind it if `after`).
+    /// Returns true if the order changed.
+    pub fn move_window(&mut self, hwnd: u64, target: u64, after: bool) -> bool {
+        let mut order: Vec<u64> = self.buttons.iter().map(|b| b.hwnd).collect();
+        let changed = move_next_to(&mut order, &hwnd, &target, after);
+        self.buttons
+            .sort_by_key(|b| order.iter().position(|h| *h == b.hwnd));
+        changed
+    }
+
     /// What clicking a button should do: activate the window, or minimize it
     /// if it is already the active one (standard taskbar behaviour).
     pub fn click_action(&self, hwnd: u64, is_minimized: bool) -> ClickAction {
@@ -195,6 +206,17 @@ mod tests {
         m.reset([win(3, "c"), win(2, "b"), win(1, "a")]);
         let order: Vec<u64> = m.buttons().iter().map(|b| b.hwnd).collect();
         assert_eq!(order, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn moved_windows_stay_where_they_were_put() {
+        let mut m = TaskbarModel::default();
+        m.reset([win(1, "a"), win(2, "b"), win(3, "c")]);
+        assert!(m.move_window(3, 1, false));
+        assert!(!m.move_window(3, 1, false));
+        m.reset([win(1, "a"), win(2, "b"), win(3, "c"), win(4, "d")]);
+        let order: Vec<u64> = m.buttons().iter().map(|b| b.hwnd).collect();
+        assert_eq!(order, vec![3, 1, 2, 4]);
     }
 
     #[test]

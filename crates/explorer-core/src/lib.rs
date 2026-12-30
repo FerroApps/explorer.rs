@@ -6,6 +6,7 @@
 //! OS and hands it to the pure functions defined here.
 
 pub mod anim;
+pub mod app_runtime;
 pub mod autohide;
 pub mod calc;
 pub mod calendar;
@@ -16,6 +17,7 @@ pub mod config;
 pub mod crashlog;
 pub mod display;
 pub mod dump;
+pub mod end_task;
 pub mod filerank;
 pub mod flyout_layout;
 pub mod fsutil;
@@ -38,6 +40,7 @@ pub mod setup;
 pub mod shell_keys;
 pub mod shellpath;
 pub mod shellreg;
+pub mod snap;
 pub mod start;
 pub mod startup;
 pub mod stray_window;

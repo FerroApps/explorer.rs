@@ -16,7 +16,7 @@
 //! executable path equality, then case-insensitive display-name equality as
 //! a last resort.
 
-use crate::catalog::LaunchTarget;
+use crate::catalog::{is_aumid, LaunchTarget};
 use crate::config::Combine;
 use crate::shellpath::{file_stem, normalize, same_path};
 
@@ -132,11 +132,60 @@ pub fn match_pin(pin: &PinnedApp, w: &WindowIdent) -> Option<MatchKind> {
     (by_stem || by_title).then_some(MatchKind::Name)
 }
 
+/// An installed app (`shell:AppsFolder` entry) that a window may belong to.
+#[derive(Debug, Clone, Copy)]
+pub struct AppIdentity<'a> {
+    pub target: &'a LaunchTarget,
+    pub app_id: Option<&'a str>,
+    pub exe_path: Option<&'a str>,
+}
+
+/// What "Pin to taskbar" on a window should pin, so that the new pin shows
+/// up and takes over the window's button (see [`match_pin`]):
+///
+/// 1. the installed app with the window's AUMID;
+/// 2. an installed app with the window's executable, unless both have an
+///    AUMID (a browser profile or web app window runs the browser's
+///    executable, but a pin of the browser never matches it);
+/// 3. the executable itself. An AUMID that no installed app has is only a
+///    label the program gave its window: nothing can be started from it.
+///
+/// `None` if the app cannot be pinned (a packaged app that Windows does not
+/// list; its executable cannot be started directly).
+pub fn pin_target(
+    app_id: Option<&str>,
+    exe: Option<&str>,
+    apps: &[AppIdentity],
+) -> Option<LaunchTarget> {
+    let app_id = app_id.filter(|a| !a.is_empty());
+    let exe = exe.filter(|e| !e.is_empty());
+    let by_id = app_id.and_then(|id| {
+        apps.iter()
+            .find(|a| a.app_id.is_some_and(|other| eq_ci(other, id)))
+    });
+    let by_exe = || {
+        apps.iter().find(|a| {
+            !(a.app_id.is_some() && app_id.is_some())
+                && matches!((a.exe_path, exe), (Some(x), Some(y)) if same_path(x, y))
+        })
+    };
+    if let Some(app) = by_id.or_else(by_exe) {
+        return Some(app.target.clone());
+    }
+    if app_id.is_some_and(is_aumid) {
+        return None;
+    }
+    exe.map(|e| LaunchTarget::Path(e.into()))
+}
+
 /// One taskbar button.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppButton {
     /// Stable identity (hover/drag tracking across rebuilds).
     pub id: String,
+    /// The app this button belongs to: `pin:<key>` or a window's
+    /// [`WindowIdent::group_key`]. Buttons of one app are always together.
+    pub group: String,
     /// Index into the pins slice.
     pub pin: Option<usize>,
     /// App name (pin name, catalog name, or the first window's title).
@@ -167,7 +216,12 @@ fn best_pin(pins: &[PinnedApp], group: &[&WindowIdent]) -> Option<usize> {
     best.map(|(_, i)| i)
 }
 
-/// Build the button list. `windows` is in taskbar order (first appearance).
+/// [`AppButton::group`] of a pinned app.
+pub fn pin_group(key: &str) -> String {
+    format!("pin:{key}")
+}
+
+/// Build the button list, pinned apps first. `windows` is in taskbar order (first appearance).
 pub fn build_buttons(
     pins: &[PinnedApp],
     windows: &[WindowIdent],
@@ -185,18 +239,22 @@ pub fn build_buttons(
     }
     let assigned: Vec<Option<usize>> = groups.iter().map(|(_, g)| best_pin(pins, g)).collect();
 
-    let make = |id: String, pin: Option<usize>, name: String, ws: &[&WindowIdent]| AppButton {
-        id,
-        pin,
-        name,
-        windows: ws.iter().map(|w| w.hwnd).collect(),
-        active: ws.iter().any(|w| Some(w.hwnd) == active),
-        flashing: ws.iter().any(|w| w.flashing && Some(w.hwnd) != active),
+    let make = |id: String, group: &str, pin: Option<usize>, name: String, ws: &[&WindowIdent]| {
+        AppButton {
+            id,
+            group: group.to_string(),
+            pin,
+            name,
+            windows: ws.iter().map(|w| w.hwnd).collect(),
+            active: ws.iter().any(|w| Some(w.hwnd) == active),
+            flashing: ws.iter().any(|w| w.flashing && Some(w.hwnd) != active),
+        }
     };
     let window_name = |w: &WindowIdent| w.app_name.clone().unwrap_or_else(|| w.title.clone());
 
     let mut out = Vec::new();
     for (pi, pin) in pins.iter().enumerate() {
+        let group = pin_group(&pin.key);
         let ws: Vec<&WindowIdent> = groups
             .iter()
             .zip(assigned.iter())
@@ -204,22 +262,17 @@ pub fn build_buttons(
             .flat_map(|((_, g), _)| g.iter().copied())
             .collect();
         match combine {
-            Combine::Always => out.push(make(
-                format!("pin:{}", pin.key),
-                Some(pi),
-                pin.name.clone(),
-                &ws,
-            )),
-            Combine::Never if ws.is_empty() => out.push(make(
-                format!("pin:{}", pin.key),
-                Some(pi),
-                pin.name.clone(),
-                &[],
-            )),
+            Combine::Always => {
+                out.push(make(group.clone(), &group, Some(pi), pin.name.clone(), &ws))
+            }
+            Combine::Never if ws.is_empty() => {
+                out.push(make(group.clone(), &group, Some(pi), pin.name.clone(), &[]))
+            }
             Combine::Never => {
                 for w in ws {
                     out.push(make(
                         format!("win:{}", w.hwnd),
+                        &group,
                         Some(pi),
                         pin.name.clone(),
                         &[w],
@@ -233,15 +286,28 @@ pub fn build_buttons(
             continue;
         }
         match combine {
-            Combine::Always => out.push(make(key.clone(), None, window_name(g[0]), g)),
+            Combine::Always => out.push(make(key.clone(), key, None, window_name(g[0]), g)),
             Combine::Never => {
                 for w in g {
-                    out.push(make(format!("win:{}", w.hwnd), None, window_name(w), &[w]));
+                    out.push(make(
+                        format!("win:{}", w.hwnd),
+                        key,
+                        None,
+                        window_name(w),
+                        &[w],
+                    ));
                 }
             }
         }
     }
     out
+}
+
+/// Whether a button shows a label when labels are enabled: apps with open
+/// windows do, pinned apps that are not running are only an icon (like
+/// Windows).
+pub fn has_label(b: &AppButton, labels: bool) -> bool {
+    labels && b.is_running()
 }
 
 /// Label shown next to the icon when labels are enabled: the window title
@@ -276,8 +342,40 @@ pub fn click(b: &AppButton, active: Option<u64>, is_minimized: impl Fn(u64) -> b
 }
 
 // ---------------------------------------------------------------------------
-// Drag & drop of pinned buttons
+// Button order, drag & drop
 // ---------------------------------------------------------------------------
+
+/// The apps of `buttons` (in [`build_buttons`] order) in the order the user
+/// dragged them into. Apps that `order` does not know: a pin goes behind the
+/// pin before it, a running app to the end.
+pub fn group_order(buttons: &[AppButton], order: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = order
+        .iter()
+        .filter(|g| buttons.iter().any(|b| b.group == **g))
+        .cloned()
+        .collect();
+    let mut last_pin: Option<&str> = None;
+    for b in buttons {
+        if !out.contains(&b.group) {
+            let at = match (b.pin, last_pin) {
+                (None, _) => out.len(),
+                (Some(_), None) => 0,
+                (Some(_), Some(p)) => out.iter().position(|g| g == p).map_or(0, |i| i + 1),
+            };
+            out.insert(at, b.group.clone());
+        }
+        if b.pin.is_some() {
+            last_pin = Some(&b.group);
+        }
+    }
+    out
+}
+
+/// Sort `buttons` into the order the user dragged the apps into.
+pub fn arrange(buttons: &mut [AppButton], order: &[String]) {
+    let order = group_order(buttons, order);
+    buttons.sort_by_key(|b| order.iter().position(|g| *g == b.group));
+}
 
 /// Insertion slot (0..=n) for a drop at `x` among buttons with the given
 /// horizontal centres.
@@ -285,40 +383,124 @@ pub fn drop_slot(centers: &[f32], x: f32) -> usize {
     centers.iter().take_while(|&&c| x > c).count()
 }
 
-/// Move `keys[from]` so that it ends up at insertion slot `slot` (computed
-/// on the list *before* removal). Returns true if the order changed.
-pub fn move_to_slot<T>(keys: &mut Vec<T>, from: usize, slot: usize) -> bool {
-    if from >= keys.len() {
-        return false;
-    }
-    let slot = slot.min(keys.len());
-    let to = if slot > from { slot - 1 } else { slot };
-    if to == from {
-        return false;
-    }
-    let k = keys.remove(from);
-    keys.insert(to, k);
-    true
+/// What dropping a button does. The moved item ends up right before
+/// `target`, or right behind it if `after`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropMove {
+    /// Another place among the windows of the same app.
+    Window { hwnd: u64, target: u64, after: bool },
+    /// The app, with all its buttons, moves next to another app.
+    App {
+        group: String,
+        target: String,
+        after: bool,
+    },
 }
 
-/// Apply a drag of the visible pinned button `from` to insertion `slot`
-/// (both relative to `visible`, the keys of the pinned buttons on the bar)
-/// to the full pin list. Keys that are not visible (uninstalled apps) keep
-/// their positions. Returns true if the order changed.
-pub fn reorder_pins(keys: &mut [String], visible: &[String], from: usize, slot: usize) -> bool {
-    let mut order = visible.to_vec();
-    if !move_to_slot(&mut order, from, slot) {
+/// Resolve a drop of `buttons[from]` at insertion `slot` (computed with the
+/// button still in place): the slot where it really goes (an app never
+/// lands between two windows of another app) and the move, if any.
+pub fn drop_move(buttons: &[AppButton], from: usize, slot: usize) -> (usize, Option<DropMove>) {
+    let slot = slot.min(buttons.len());
+    let Some(dragged) = buttons.get(from) else {
+        return (slot, None);
+    };
+    // The buttons (start..end) of the app that has button `i`.
+    let run = |i: usize| {
+        let same = |b: &&AppButton| b.group == buttons[i].group;
+        let before = buttons[..i].iter().rev().take_while(same).count();
+        let behind = buttons[i..].iter().take_while(same).count();
+        (i - before, i + behind)
+    };
+    let (start, end) = run(from);
+    if (start..=end).contains(&slot) {
+        if slot == from || slot == from + 1 {
+            return (slot, None);
+        }
+        let after = slot == end;
+        let target = &buttons[if after { slot - 1 } else { slot }];
+        let mv = match (dragged.windows.first(), target.windows.first()) {
+            (Some(&hwnd), Some(&target)) => Some(DropMove::Window {
+                hwnd,
+                target,
+                after,
+            }),
+            _ => None,
+        };
+        return (slot, mv);
+    }
+    let slot = match buttons.get(slot) {
+        None => slot,
+        Some(_) => match run(slot) {
+            (s, _) if s == slot => slot,
+            (s, _) if slot < from => s,
+            (_, e) => e,
+        },
+    };
+    let after = slot == buttons.len();
+    let target = &buttons[if after { slot - 1 } else { slot }];
+    let mv = DropMove::App {
+        group: dragged.group.clone(),
+        target: target.group.clone(),
+        after,
+    };
+    (slot, Some(mv))
+}
+
+/// Move `item` right before `target` (behind it if `after`). Returns true
+/// if the order changed.
+pub fn move_next_to<T: PartialEq + Clone>(
+    list: &mut Vec<T>,
+    item: &T,
+    target: &T,
+    after: bool,
+) -> bool {
+    if item == target || !list.contains(target) {
         return false;
     }
-    let mut next = order.into_iter();
+    let Some(from) = list.iter().position(|x| x == item) else {
+        return false;
+    };
+    let moved = list.remove(from);
+    let to = list.iter().position(|x| x == target).unwrap_or(from) + usize::from(after);
+    list.insert(to, moved);
+    to != from
+}
+
+/// The order of the apps after moving app `group` next to app `target` (see
+/// [`DropMove::App`]), or `None` if nothing changes. `buttons` is what the
+/// taskbar shows now, already [`arrange`]d.
+pub fn move_app(
+    buttons: &[AppButton],
+    group: &String,
+    target: &String,
+    after: bool,
+) -> Option<Vec<String>> {
+    let mut order: Vec<String> = buttons.iter().map(|b| b.group.clone()).collect();
+    order.dedup();
+    move_next_to(&mut order, group, target, after).then_some(order)
+}
+
+/// Give the pins on the bar the order `visible`. Keys that are not visible
+/// (uninstalled apps) keep their positions. Returns true if the order
+/// changed.
+pub fn reorder_pins(keys: &mut [String], visible: &[String]) -> bool {
+    let known: Vec<String> = visible
+        .iter()
+        .filter(|v| keys.contains(v))
+        .cloned()
+        .collect();
+    let mut next = known.into_iter();
+    let mut changed = false;
     for k in keys.iter_mut() {
         if visible.contains(k) {
             if let Some(n) = next.next() {
+                changed |= *k != n;
                 *k = n;
             }
         }
     }
-    true
+    changed
 }
 
 // ---------------------------------------------------------------------------
@@ -496,6 +678,63 @@ mod tests {
     }
 
     #[test]
+    fn a_new_pin_takes_over_the_window() {
+        let chrome_exe = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        let edge = LaunchTarget::AppsFolder("MSEdge".into());
+        let chrome = LaunchTarget::AppsFolder("Chrome".into());
+        let tool = LaunchTarget::AppsFolder(r"{6D809377}\Tool\tool.exe".into());
+        let app = |target, app_id, exe_path| AppIdentity {
+            target,
+            app_id,
+            exe_path,
+        };
+        let apps = [
+            app(&edge, Some("MSEdge"), None),
+            app(&chrome, Some("Chrome"), Some(chrome_exe)),
+            app(&tool, None, Some(r"C:\Program Files\Tool\tool.exe")),
+        ];
+        let cases = [
+            // Installed apps, by AUMID and by executable.
+            (win(1, Some("msedge"), None), edge.clone()),
+            (win(2, None, Some(chrome_exe)), chrome.clone()),
+            (
+                win(
+                    3,
+                    Some("Tool.Window"),
+                    Some(r"c:\program files\tool\TOOL.exe"),
+                ),
+                tool.clone(),
+            ),
+            // A Chrome profile window is not the "Chrome" app.
+            (
+                win(4, Some("Chrome.UserData.Profile1"), Some(chrome_exe)),
+                LaunchTarget::Path(chrome_exe.into()),
+            ),
+            // A program that is not installed, with an AUMID of its own.
+            (
+                win(5, Some("com.example.portable"), Some(r"D:\p\p.exe")),
+                LaunchTarget::Path(r"D:\p\p.exe".into()),
+            ),
+        ];
+        for (w, expected) in cases {
+            let target = pin_target(w.app_id.as_deref(), w.exe_path.as_deref(), &apps);
+            assert_eq!(target.as_ref(), Some(&expected), "{w:?}");
+            // The identity the taskbar gives that pin matches the window.
+            let known = apps.iter().find(|a| *a.target == expected);
+            let exe = match &expected {
+                LaunchTarget::Path(p) => p.to_str(),
+                LaunchTarget::AppsFolder(_) => known.and_then(|a| a.exe_path),
+            };
+            let p = pin("pinned", known.and_then(|a| a.app_id), exe);
+            assert!(match_pin(&p, &w).is_some(), "{w:?}");
+        }
+        // A packaged app Windows does not list cannot be started by path.
+        let hidden = "Contoso.App_8wekyb3d8bbwe!App";
+        assert_eq!(pin_target(Some(hidden), Some(r"C:\x\a.exe"), &apps), None);
+        assert_eq!(pin_target(None, None, &apps), None);
+    }
+
+    #[test]
     fn pinned_first_and_merged() {
         let pins = vec![
             pin("Explorer", Some("Microsoft.Windows.Explorer"), None),
@@ -581,34 +820,181 @@ mod tests {
         assert_eq!(button_label(&b[0], |_| None), "w1");
     }
 
+    fn groups_of(b: &[AppButton]) -> Vec<&str> {
+        b.iter().map(|b| b.group.as_str()).collect()
+    }
+
     #[test]
-    fn drag_reorder() {
+    fn only_running_apps_get_a_label() {
+        let pins = [
+            pin("Open", Some("Open"), None),
+            pin("Closed", Some("Closed"), None),
+        ];
+        let ws = [win(1, Some("Open"), None), win(2, None, Some("a"))];
+        for combine in [Combine::Always, Combine::Never] {
+            let b = build_buttons(&pins, &ws, None, combine);
+            let on: Vec<bool> = b.iter().map(|b| has_label(b, true)).collect();
+            assert_eq!(on, [true, false, true]);
+            assert!(!b.iter().any(|b| has_label(b, false)));
+        }
+    }
+
+    #[test]
+    fn arrange_keeps_the_users_order() {
+        let pins = [
+            pin("P", Some("P"), None),
+            pin("Q", Some("Q"), None),
+            pin("R", Some("R"), None),
+        ];
+        let ws = [
+            win(1, None, Some("a")),
+            win(2, None, Some("b")),
+            win(3, Some("Q"), None),
+        ];
+        let mut b = build_buttons(&pins, &ws, None, Combine::Always);
+        let default = b.clone();
+        arrange(&mut b, &[]);
+        assert_eq!(b, default);
+        // A running app between pins; "b" and the pin "R" are new.
+        let order = ["pin:k:Q", "exe:a", "exe:closed", "pin:k:P"].map(String::from);
+        arrange(&mut b, &order);
+        assert_eq!(
+            groups_of(&b),
+            ["pin:k:Q", "pin:k:R", "exe:a", "pin:k:P", "exe:b"]
+        );
+        // One button per window: the windows of an app stay together.
+        let ws = [
+            win(1, None, Some("a")),
+            win(2, None, Some("b")),
+            win(3, None, Some("a")),
+        ];
+        let mut b = build_buttons(&[], &ws, None, Combine::Never);
+        arrange(&mut b, &["exe:b".to_string()]);
+        let hwnds: Vec<u64> = b.iter().map(|b| b.windows[0]).collect();
+        assert_eq!(hwnds, [2, 1, 3]);
+    }
+
+    #[test]
+    fn slots() {
         let centers = [10.0, 30.0, 50.0];
         assert_eq!(drop_slot(&centers, 0.0), 0);
         assert_eq!(drop_slot(&centers, 35.0), 2);
         assert_eq!(drop_slot(&centers, 99.0), 3);
+    }
+
+    #[test]
+    fn dragging_a_running_app() {
+        let pins = [pin("P", Some("P"), None)];
+        let ws = [win(1, None, Some("a")), win(2, None, Some("b"))];
+        let b = build_buttons(&pins, &ws, None, Combine::Always);
+        let app = |group: &str, target: &str, after| {
+            Some(DropMove::App {
+                group: group.into(),
+                target: target.into(),
+                after,
+            })
+        };
+        assert_eq!(drop_move(&b, 1, 1), (1, None));
+        assert_eq!(drop_move(&b, 1, 2), (2, None));
+        assert_eq!(drop_move(&b, 1, 3), (3, app("exe:a", "exe:b", true)));
+        // Unpinned apps can go before a pin, and pins behind running apps.
+        assert_eq!(drop_move(&b, 2, 0), (0, app("exe:b", "pin:k:P", false)));
+        assert_eq!(drop_move(&b, 0, 2), (2, app("pin:k:P", "exe:b", false)));
+        assert_eq!(drop_move(&b, 9, 0), (0, None));
+    }
+
+    #[test]
+    fn dragging_one_button_per_window() {
+        // a: windows 1 and 2, b: window 3, c: windows 4 and 5.
+        let ws: Vec<WindowIdent> = [(1, "a"), (2, "a"), (3, "b"), (4, "c"), (5, "c")]
+            .into_iter()
+            .map(|(h, exe)| win(h, None, Some(exe)))
+            .collect();
+        let b = build_buttons(&[], &ws, None, Combine::Never);
+        // Inside its own app: only the window moves.
+        assert_eq!(
+            drop_move(&b, 0, 2),
+            (
+                2,
+                Some(DropMove::Window {
+                    hwnd: 1,
+                    target: 2,
+                    after: true
+                })
+            )
+        );
+        assert_eq!(
+            drop_move(&b, 4, 3),
+            (
+                3,
+                Some(DropMove::Window {
+                    hwnd: 5,
+                    target: 4,
+                    after: false
+                })
+            )
+        );
+        // Elsewhere: the whole app, never between windows of another app.
+        let app = |group: &str, target: &str, after| {
+            Some(DropMove::App {
+                group: group.into(),
+                target: target.into(),
+                after,
+            })
+        };
+        assert_eq!(drop_move(&b, 2, 1), (0, app("exe:b", "exe:a", false)));
+        assert_eq!(drop_move(&b, 2, 4), (5, app("exe:b", "exe:c", true)));
+        assert_eq!(drop_move(&b, 0, 3), (3, app("exe:a", "exe:c", false)));
+    }
+
+    #[test]
+    fn repeated_drags_add_up() {
+        let pins = [pin("P", Some("P"), None), pin("Q", Some("Q"), None)];
+        let ws = [win(1, None, Some("a")), win(2, None, Some("b"))];
+        let mut order = Vec::new();
+        for (from, slot, expected) in [
+            (2, 0, ["exe:a", "pin:k:P", "pin:k:Q", "exe:b"]),
+            (3, 2, ["exe:a", "pin:k:P", "exe:b", "pin:k:Q"]),
+            (0, 4, ["pin:k:P", "exe:b", "pin:k:Q", "exe:a"]),
+        ] {
+            let mut b = build_buttons(&pins, &ws, None, Combine::Always);
+            arrange(&mut b, &order);
+            let Some(DropMove::App {
+                group,
+                target,
+                after,
+            }) = drop_move(&b, from, slot).1
+            else {
+                panic!("nothing moves");
+            };
+            order = move_app(&b, &group, &target, after).expect("moved");
+            arrange(&mut b, &order);
+            assert_eq!(groups_of(&b), expected);
+        }
+    }
+
+    #[test]
+    fn moving_next_to() {
         let mut k = vec!["a", "b", "c"];
-        assert!(!move_to_slot(&mut k, 0, 0));
-        assert!(!move_to_slot(&mut k, 0, 1));
-        assert!(move_to_slot(&mut k, 0, 3));
-        assert_eq!(k, vec!["b", "c", "a"]);
-        assert!(move_to_slot(&mut k, 2, 0));
-        assert_eq!(k, vec!["a", "b", "c"]);
-        assert!(!move_to_slot(&mut k, 9, 0));
-        assert!(move_to_slot(&mut k, 1, 99));
-        assert_eq!(k, vec!["a", "c", "b"]);
+        assert!(!move_next_to(&mut k, &"a", &"b", false));
+        assert!(!move_next_to(&mut k, &"a", &"a", true));
+        assert!(!move_next_to(&mut k, &"a", &"gone", true));
+        assert!(!move_next_to(&mut k, &"gone", &"a", true));
+        assert_eq!(k, ["a", "b", "c"]);
+        assert!(move_next_to(&mut k, &"a", &"c", true));
+        assert_eq!(k, ["b", "c", "a"]);
+        assert!(move_next_to(&mut k, &"a", &"b", false));
+        assert_eq!(k, ["a", "b", "c"]);
     }
 
     #[test]
     fn reorder_keeps_hidden_pins_in_place() {
-        let mut keys: Vec<String> = ["a", "gone", "b", "c"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let visible: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
-        assert!(reorder_pins(&mut keys, &visible, 2, 0));
-        assert_eq!(keys, vec!["c", "gone", "a", "b"]);
-        assert!(!reorder_pins(&mut keys, &visible, 0, 1));
+        let strings = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut keys = strings(&["a", "gone", "b", "c"]);
+        // "x" was unpinned by another process in the meantime.
+        assert!(reorder_pins(&mut keys, &strings(&["c", "x", "a", "b"])));
+        assert_eq!(keys, ["c", "gone", "a", "b"]);
+        assert!(!reorder_pins(&mut keys, &strings(&["c", "a", "b"])));
     }
 
     #[test]

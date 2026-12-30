@@ -257,6 +257,11 @@ pub fn main(mode: RunMode, config_override: Option<&Path>, only: Option<&str>) -
             tracing::warn!("could not start the session listener");
         }
         if mode == RunMode::Shell {
+            // Before any component: the Store app host only stays up if it
+            // gets the shell window before our desktop does.
+            let f = flags.clone();
+            let session_ending = Arc::new(move || f.ending.load(Ordering::SeqCst));
+            explorer_win::apphost::start_app_runtime(session_ending);
             spawn_shell_duties();
         }
     }
@@ -658,8 +663,6 @@ fn spawn_shell_duties() {
             std::mem::forget(event);
             wait_for_taskbar(Duration::from_secs(15));
             explorer_win::session::signal_shell_ready();
-            // Before the startup apps: some of them are Store apps.
-            explorer_win::apphost::start_app_runtime();
             // Give the tray a moment so tray icons of startup apps land.
             std::thread::sleep(Duration::from_secs(2));
             explorer_win::startup::run_all();

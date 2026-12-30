@@ -27,7 +27,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use explorer_core::calendar;
-use explorer_core::catalog::{Catalog, LaunchTarget};
+use explorer_core::catalog::{is_aumid, Catalog, LaunchTarget};
 use explorer_core::clock::{self, DateTime};
 use explorer_core::config::{Alignment, AutoHide, Config, MonitorSelection};
 use explorer_core::display::{self, DisplayChange, MonitorKey};
@@ -39,7 +39,8 @@ use explorer_core::shell_keys::{self, ShellAction, ShellHotkey};
 use explorer_core::shellpath::{file_stem, looks_like_path, same_path, KnownFolders};
 use explorer_core::start::{Pins, DEFAULT_TASKBAR_PIN_IDS};
 use explorer_core::taskbar_groups::{
-    build_buttons, AppButton, PinnedApp, ShowDesktop, ShowDesktopAction, WindowIdent,
+    self as groups, build_buttons, AppButton, AppIdentity, DropMove, PinnedApp, ShowDesktop,
+    ShowDesktopAction, WindowIdent,
 };
 use explorer_core::taskbar_model::{TaskbarModel, WindowEvent};
 use explorer_core::theme::Palette;
@@ -187,6 +188,9 @@ pub(crate) struct Shared {
     pub pins: RefCell<PinStore>,
     /// Pins resolved against the catalog, in display order.
     pub pinned: RefCell<Vec<PinnedApp>>,
+    /// Apps (`AppButton::group`) in the order the user dragged them into;
+    /// empty until the first drag. Only the pins' part is saved.
+    pub app_order: RefCell<Vec<String>>,
     pub catalog: RefCell<Option<Vec<CatalogApp>>>,
     catalog_at: Cell<Option<Instant>>,
     /// `.lnk` path (lower case) -> target executable.
@@ -376,12 +380,14 @@ impl Shared {
     pub fn buttons(&self, keep: impl Fn(u64) -> bool) -> Vec<AppButton> {
         let idents = self.window_idents(keep);
         let active = self.model.borrow().active();
-        build_buttons(
+        let mut buttons = build_buttons(
             &self.pinned.borrow(),
             &idents,
             active,
             self.config.taskbar.combine,
-        )
+        );
+        groups::arrange(&mut buttons, &self.app_order.borrow());
+        buttons
     }
 
     pub fn window_title(&self, hwnd: u64) -> Option<String> {
@@ -452,14 +458,25 @@ impl Shared {
                         }
                     }
                 };
-                let stem = file_stem(&path);
-                let mut name: Vec<char> = stem.chars().collect();
-                if let Some(c) = name.first_mut() {
-                    *c = c.to_uppercase().next().unwrap_or(*c);
-                }
+                // A program pinned by path is called like the installed app
+                // with the same executable, else like its file.
+                let app_name = catalog
+                    .iter()
+                    .flatten()
+                    .find(|c| {
+                        matches!((&c.exe, &exe), (Some(a), Some(b)) if lower.ends_with(".exe") && same_path(a, b))
+                    })
+                    .map(|c| c.entry.name.clone());
+                let name = app_name.unwrap_or_else(|| {
+                    let mut name: Vec<char> = file_stem(&path).chars().collect();
+                    if let Some(c) = name.first_mut() {
+                        *c = c.to_uppercase().next().unwrap_or(*c);
+                    }
+                    name.into_iter().collect()
+                });
                 out.push(PinnedApp {
                     key,
-                    name: name.into_iter().collect(),
+                    name,
                     target: LaunchTarget::Path(path.into()),
                     app_id: None,
                     exe_path: exe,
@@ -501,10 +518,31 @@ impl Shared {
         if let Some(c) = self.catalog_match(app_id.as_deref(), exe.as_deref()) {
             return Some(c.entry.target);
         }
-        if let Some(a) = app_id.filter(|a| !looks_like_path(a)) {
-            return Some(LaunchTarget::AppsFolder(a));
+        // Only packaged apps can be started by an AppUserModelID that is not
+        // in the catalog; for the rest it is just a label on their windows.
+        match (app_id.filter(|a| !looks_like_path(a)), exe) {
+            (Some(a), exe) if exe.is_none() || is_aumid(&a) => Some(LaunchTarget::AppsFolder(a)),
+            (_, exe) => exe.map(|e| LaunchTarget::Path(e.into())),
         }
-        exe.map(|e| LaunchTarget::Path(e.into()))
+    }
+
+    /// Target to pin for the app behind the unpinned button `b`; `None` if
+    /// it cannot be pinned.
+    pub fn pin_target(&self, b: &AppButton) -> Option<LaunchTarget> {
+        let w = b.windows.first()?;
+        let idents = self.idents.borrow();
+        let id = idents.get(w)?;
+        let catalog = self.catalog.borrow();
+        let apps: Vec<AppIdentity> = catalog
+            .iter()
+            .flatten()
+            .map(|c| AppIdentity {
+                target: &c.entry.target,
+                app_id: c.app_id.as_deref(),
+                exe_path: c.exe.as_deref(),
+            })
+            .collect();
+        explorer_core::taskbar_groups::pin_target(id.app_id.as_deref(), id.exe.as_deref(), &apps)
     }
 
     pub fn launch_new(&self, b: &AppButton) {
@@ -519,7 +557,7 @@ impl Shared {
         let unpin_key = b
             .pin
             .and_then(|i| self.pinned.borrow().get(i).map(|p| p.key.clone()));
-        let target = if pin { self.launch_target(b) } else { None };
+        let target = if pin { self.pin_target(b) } else { None };
         {
             let mut store = self.pins.borrow_mut();
             store.reload_if_changed();
@@ -538,20 +576,67 @@ impl Shared {
             }
         }
         self.rebuild_pinned();
+        self.keep_place(b);
         self.invalidate_bars();
     }
 
-    /// Persist a new pin order after a drag.
-    pub fn reorder_pins(&self, visible: &[String], from: usize, slot: usize) {
+    /// The app of `b` was pinned or unpinned and is known by another name
+    /// now: leave it where the user dragged it.
+    fn keep_place(&self, b: &AppButton) {
+        let now = self
+            .buttons(|h| b.windows.contains(&h))
+            .into_iter()
+            .find(|n| n.windows.iter().any(|w| b.windows.contains(w)));
+        if let Some(now) = now {
+            for g in self.app_order.borrow_mut().iter_mut() {
+                if *g == b.group {
+                    *g = now.group.clone();
+                }
+            }
+        }
+    }
+
+    /// Apply a drag of a button. The order of the pins is saved; running
+    /// apps keep their place until the taskbar restarts.
+    pub fn move_button(&self, mv: &DropMove) {
+        match mv {
+            DropMove::Window {
+                hwnd,
+                target,
+                after,
+            } => {
+                self.model.borrow_mut().move_window(*hwnd, *target, *after);
+            }
+            DropMove::App {
+                group,
+                target,
+                after,
+            } => {
+                // All apps, also those only another monitor's bar shows.
+                let buttons = self.buttons(|_| true);
+                if let Some(order) = groups::move_app(&buttons, group, target, *after) {
+                    self.save_pin_order(&order);
+                    *self.app_order.borrow_mut() = order;
+                }
+            }
+        }
+        self.invalidate_bars();
+    }
+
+    /// Save the order the pins have in `order` (see `app_order`).
+    fn save_pin_order(&self, order: &[String]) {
+        let visible: Vec<String> = {
+            let pinned = self.pinned.borrow();
+            order
+                .iter()
+                .filter_map(|g| pinned.iter().find(|p| groups::pin_group(&p.key) == *g))
+                .map(|p| p.key.clone())
+                .collect()
+        };
         let changed = {
             let mut store = self.pins.borrow_mut();
             store.reload_if_changed();
-            let changed = explorer_core::taskbar_groups::reorder_pins(
-                &mut store.pins.keys,
-                visible,
-                from,
-                slot,
-            );
+            let changed = groups::reorder_pins(&mut store.pins.keys, &visible);
             if changed {
                 store.pins.initialized = true;
                 store.save();
@@ -561,7 +646,6 @@ impl Shared {
         if changed {
             self.rebuild_pinned();
         }
-        self.invalidate_bars();
     }
 
     // -- show desktop -------------------------------------------------------
@@ -672,6 +756,8 @@ pub fn run(args: Args) -> i32 {
     if mode == RunMode::Shell {
         // Without explorer.exe nobody places the dialogs it used to place.
         explorer_win::stray::watch();
+        // Nor snaps the windows dragged to a screen edge.
+        explorer_win::snap::watch();
     }
     let gfx = match Gfx::new() {
         Ok(g) => g,
@@ -703,6 +789,7 @@ pub fn run(args: Args) -> i32 {
         tray_exe: RefCell::new(HashMap::new()),
         pins: RefCell::new(PinStore::load(paths.taskbar_pins_file())),
         pinned: RefCell::new(Vec::new()),
+        app_order: RefCell::new(Vec::new()),
         catalog: RefCell::new(None),
         catalog_at: Cell::new(None),
         links: RefCell::new(HashMap::new()),

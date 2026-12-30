@@ -224,6 +224,16 @@ pub fn open_uri(uri: &'static str) {
     }
 }
 
+/// Message box on its own thread (it is modal).
+pub fn show_info(text: String) {
+    let r = std::thread::Builder::new()
+        .name("taskbar-info".into())
+        .spawn(move || explorer_win::dialog::info(explorer_core::PRODUCT_NAME, &text));
+    if let Err(e) = r {
+        tracing::error!(error = %e, "cannot spawn the message thread");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // System status
 // ---------------------------------------------------------------------------
