@@ -9,17 +9,18 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use explorer_win::windows::Win32::Foundation::{HWND, POINT, RECT};
+use explorer_win::windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use explorer_win::windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use explorer_win::windows::Win32::UI::Input::KeyboardAndMouse::{
-    mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    mouse_event, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
 };
 use explorer_win::windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, GetMessageW, GetShellWindow, GetWindowRect, IsZoomed,
-    SetCursorPos, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, MSG, SWP_NOMOVE,
-    SWP_NOSIZE, SW_RESTORE, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, GetShellWindow,
+    GetSystemMetrics, GetWindowRect, IsZoomed, RegisterClassW, SetForegroundWindow, SetWindowPos,
+    ShowWindow, WindowFromPoint, HWND_TOPMOST, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE,
+    SWP_NOSIZE, SW_RESTORE, WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 fn rect(h: HWND) -> RECT {
@@ -32,24 +33,49 @@ fn wait(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
+/// Move the pointer to `(x, y)` (primary monitor) as a mouse would.
+fn point_at(x: i32, y: i32) {
+    unsafe {
+        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let abs = |v: i32, size: i32| (v * 65536 + 32768) / size;
+        mouse_event(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+            abs(x, w),
+            abs(y, h),
+            0,
+            0,
+        );
+    }
+}
+
 /// Drag the window by its title bar to `(x, y)` and drop it there.
 fn drag(h: HWND, x: i32, y: i32) {
     let r = rect(h);
     let from = ((r.left + r.right) / 2, r.top + 15);
     unsafe {
-        SetCursorPos(from.0, from.1).expect("cursor");
+        point_at(from.0, from.1);
         wait(100);
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt).expect("cursor");
+        println!(
+            "pointer {pt:?}, over the window: {}",
+            WindowFromPoint(pt) == h
+        );
         mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
         wait(100);
         for i in 1..=20 {
             let at = |a: i32, b: i32| a + (b - a) * i / 20;
-            SetCursorPos(at(from.0, x), at(from.1, y)).expect("cursor");
+            point_at(at(from.0, x), at(from.1, y));
             wait(20);
         }
         wait(200);
         mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
     }
     wait(700);
+}
+
+unsafe extern "system" fn window_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, m, w, l) }
 }
 
 fn near(a: i32, b: i32) -> bool {
@@ -61,7 +87,13 @@ fn near(a: i32, b: i32) -> bool {
 fn dragged_windows_snap() {
     let (tx, rx) = mpsc::channel::<usize>();
     std::thread::spawn(move || unsafe {
-        let class = explorer_win::util::WideString::new("STATIC");
+        let class = explorer_win::util::WideString::new("ExplorerRs.SnapTest");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(window_proc),
+            lpszClassName: class.pcwstr(),
+            ..Default::default()
+        };
+        assert_ne!(RegisterClassW(&wc), 0);
         let h = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class.pcwstr(),
