@@ -241,6 +241,7 @@ const CMD_PIN: u32 = 2;
 const CMD_UNPIN: u32 = 3;
 const CMD_CLOSE_WINDOW: u32 = 4;
 const CMD_CLOSE_ALL: u32 = 5;
+const CMD_END_TASK: u32 = 6;
 const CMD_TASK_MANAGER: u32 = 10;
 const CMD_TASKBAR_SETTINGS: u32 = 11;
 const CMD_RESTART_TASKBAR: u32 = 12;
@@ -1549,17 +1550,21 @@ impl Bar {
                     tr(lang, "Pin to taskbar", "Anclar a la barra de tareas").into(),
                 ));
             }
+            if b.is_running() {
+                items.push((0, String::new()));
+                if !explorer_win::end_task::target_pids(&b.windows).is_empty() {
+                    items.push((CMD_END_TASK, tr(lang, "End task", "Finalizar tarea").into()));
+                }
+            }
             match b.windows.len() {
                 0 => {}
                 1 => {
-                    items.push((0, String::new()));
                     items.push((
                         CMD_CLOSE_WINDOW,
                         tr(lang, "Close window", "Cerrar ventana").into(),
                     ));
                 }
                 n => {
-                    items.push((0, String::new()));
                     items.push((
                         CMD_CLOSE_ALL,
                         trf(
@@ -1661,6 +1666,26 @@ impl Bar {
                 if let Some(b) = &b {
                     for &w in &b.windows {
                         explorer_win::activate::close(u64_to_hwnd(w));
+                    }
+                }
+            }
+            CMD_END_TASK => {
+                if let Some(b) = &b {
+                    if !explorer_win::end_task::end_task(&b.windows) {
+                        tracing::warn!("End task: Windows refused to end the app");
+                        crate::workers::show_info(trf(
+                            lang,
+                            format!(
+                                "{} could not be ended. It may be running as administrator: \
+                                 try Task Manager.",
+                                b.name
+                            ),
+                            format!(
+                                "No se ha podido finalizar {}. Puede que se esté ejecutando \
+                                 como administrador: prueba con el Administrador de tareas.",
+                                b.name
+                            ),
+                        ));
                     }
                 }
             }

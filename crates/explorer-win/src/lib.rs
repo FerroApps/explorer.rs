@@ -27,6 +27,8 @@ pub mod dialog;
 #[cfg(windows)]
 pub mod dpi;
 #[cfg(windows)]
+pub mod end_task;
+#[cfg(windows)]
 pub mod gfx;
 #[cfg(windows)]
 pub mod http;

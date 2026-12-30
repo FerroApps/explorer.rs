@@ -64,6 +64,7 @@ Everything runs next to explorer.exe (dev mode as started by the installer, or `
 28. **Drag reorder.** Drag a pinned button past another and release: order changes and persists after restarting the taskbar.
 29. **combine = never.** Set `combine = "never"` under `[taskbar]` in config.toml and restart the taskbar: one button per window.
 30. **App overflow.** Open ~40 windows (or use a small bar): a "..." button appears; its list activates/launches correctly.
+30b. **End task.** Right-click a running Notepad with unsaved text: "End task" (Spanish: Finalizar tarea) is above "Close window"; it closes at once without asking to save. Two Notepad windows: both close. Calculator (UWP), also minimized: only Calculator closes, other Store apps stay open. File Explorer has no "End task". An app running as administrator: a message says it could not be ended.
 31. **Tray icons.** Icons of running apps (volume, network, OneDrive, Steam...) appear at the right; left- and right-click an app icon (e.g. OneDrive): its window or menu opens; explorer's own tray keeps working. If anything misbehaves set `[tray] intercept_in_dev_mode = false` and report it.
 32. **Tray promotion and overflow.** Icons promoted in Settings -> Personalization -> Taskbar -> Other system tray icons are on the bar; others are behind `^`. Toggle one in Settings: it moves within ~5 s. Left/right/double-click icons inside the flyout. `tray.show_all = true` puts all icons on the bar.
 33. **Quick settings.** Click the network/volume/battery glyphs: Quick settings opens at the right. Drag the volume slider (system volume follows); click the speaker (mute toggles, glyph updates); wheel over the volume glyph (+-2 %). Laptop: brightness slider works (absent on a desktop). Network name/status are correct and change within ~5 s when you disconnect; unplugging the charger updates the battery.
@@ -197,6 +198,7 @@ Installer / binaries: <file name or git commit>
 28 Drag reorder: PASS / FAIL / notes:
 29 combine = never: PASS / FAIL / notes:
 30 App overflow: PASS / FAIL / notes:
+30b End task: PASS / FAIL / notes:
 31 Tray icons: PASS / FAIL / notes:
 32 Tray promotion and overflow: PASS / FAIL / notes:
 33 Quick settings: PASS / FAIL / notes:
