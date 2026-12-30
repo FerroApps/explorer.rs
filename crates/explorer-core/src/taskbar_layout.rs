@@ -27,12 +27,12 @@ pub const CHEVRON_WIDTH: f32 = 26.0;
 pub const SHOW_DESKTOP_WIDTH: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TaskbarSpec {
+pub struct TaskbarSpec<'a> {
     pub width: f32,
     pub height: f32,
     pub scale: f32,
-    pub n_buttons: usize,
-    pub labels: bool,
+    /// One entry per app button: does it show a label next to its icon?
+    pub labelled: &'a [bool],
     /// Logical width of a labelled button.
     pub button_width: f32,
     pub centered: bool,
@@ -123,34 +123,43 @@ pub fn layout(spec: &TaskbarSpec) -> TaskbarLayout {
 
     // Left side: start + buttons (+ "…").
     let start_w = START_BUTTON_WIDTH * s;
-    let ideal = if spec.labels {
-        spec.button_width * s
-    } else {
-        ICON_BUTTON_WIDTH * s
-    };
+    let icon_w = ICON_BUTTON_WIDTH * s;
+    let label_w = spec.button_width * s;
+    let ideal = |labelled: bool| if labelled { label_w } else { icon_w };
     let min_w = MIN_BUTTON_WIDTH * s;
     let more_w = ICON_BUTTON_WIDTH * s;
     let left_x = EDGE_PAD * s;
     let area_w = (right_limit - (left_x + start_w + gap)).max(0.0);
 
-    let n = spec.n_buttons;
-    let fits = |count: usize, w: f32| count as f32 * (w + gap) <= area_w + 0.01;
-    let (bw, count, more) = if n == 0 {
-        (ideal, 0, false)
-    } else if fits(n, ideal) {
-        (ideal, n, false)
+    let n = spec.labelled.len();
+    let n_labelled = spec.labelled.iter().filter(|&&l| l).count();
+    let icons_w = (n - n_labelled) as f32 * (icon_w + gap);
+    let ideal_w: f32 = spec.labelled.iter().map(|&l| ideal(l) + gap).sum();
+    let (widths, more): (Vec<f32>, bool) = if ideal_w <= area_w + 0.01 {
+        (spec.labelled.iter().map(|&l| ideal(l)).collect(), false)
     } else {
-        let fit_w = (area_w + gap) / n as f32 - gap;
+        // Labelled buttons give way first; icon-only ones shrink only when
+        // the labelled ones are down to their size.
+        let labelled_w = (area_w + gap - icons_w) / n_labelled.max(1) as f32 - gap;
+        let fit_w = if n_labelled > 0 && labelled_w >= icon_w {
+            labelled_w
+        } else {
+            (area_w + gap) / n as f32 - gap
+        };
         if fit_w >= min_w {
-            (fit_w, n, false)
+            let w = spec.labelled.iter().map(|&l| ideal(l).min(fit_w));
+            (w.collect(), false)
         } else {
             // Overflow: keep room for the "…" button.
             let avail = (area_w - (more_w + gap)).max(0.0);
             let c = ((avail + gap) / (min_w + gap)).floor().max(0.0) as usize;
-            (min_w, c.min(n), true)
+            (vec![min_w; c.min(n)], true)
         }
     };
-    let group_w = start_w + count as f32 * (bw + gap) + if more { more_w + gap } else { 0.0 };
+    let count = widths.len();
+    let group_w = start_w
+        + widths.iter().map(|w| w + gap).sum::<f32>()
+        + if more { more_w + gap } else { 0.0 };
     let x0 = if spec.centered {
         ((spec.width - group_w) / 2.0)
             .min(right_limit - group_w)
@@ -159,8 +168,14 @@ pub fn layout(spec: &TaskbarSpec) -> TaskbarLayout {
         left_x
     };
     let start = Rect::new(x0, 0.0, start_w, h);
-    let buttons: Vec<Rect> = (0..count)
-        .map(|i| Rect::new(start.right() + gap + i as f32 * (bw + gap), 0.0, bw, h))
+    let mut x = start.right() + gap;
+    let buttons: Vec<Rect> = widths
+        .iter()
+        .map(|&w| {
+            let r = Rect::new(x, 0.0, w, h);
+            x += w + gap;
+            r
+        })
         .collect();
     let more_rect = more.then(|| {
         let x = buttons.last().map(|r| r.right()).unwrap_or(start.right()) + gap;
@@ -221,13 +236,15 @@ impl TaskbarLayout {
 mod tests {
     use super::*;
 
-    fn spec(width: f32, n: usize) -> TaskbarSpec {
+    const ICONS: &[bool] = &[false; 64];
+    const LABELS: &[bool] = &[true; 64];
+
+    fn spec(width: f32, n: usize) -> TaskbarSpec<'static> {
         TaskbarSpec {
             width,
             height: 48.0,
             scale: 1.0,
-            n_buttons: n,
-            labels: false,
+            labelled: &ICONS[..n],
             button_width: 180.0,
             centered: true,
             tray_icons: 2,
@@ -279,11 +296,34 @@ mod tests {
     #[test]
     fn shrinks_before_overflowing() {
         let l = layout(&TaskbarSpec {
-            labels: true,
+            labelled: &LABELS[..6],
             ..spec(1200.0, 6)
         });
         assert_eq!(l.hidden, 0);
         assert!(l.buttons[0].w < 180.0 && l.buttons[0].w >= MIN_BUTTON_WIDTH);
+    }
+
+    #[test]
+    fn only_labelled_buttons_are_wide() {
+        let labelled = &[false, true, false, true];
+        let l = layout(&TaskbarSpec {
+            labelled,
+            ..spec(1920.0, 0)
+        });
+        let widths: Vec<f32> = l.buttons.iter().map(|r| r.w).collect();
+        assert_eq!(widths, [ICON_BUTTON_WIDTH, 180.0, ICON_BUTTON_WIDTH, 180.0]);
+        for w in l.buttons.windows(2) {
+            assert!((w[1].x - w[0].right() - BUTTON_GAP).abs() < 0.01);
+        }
+        // A narrow bar takes the room from the labelled buttons only.
+        let l = layout(&TaskbarSpec {
+            labelled,
+            ..spec(640.0, 0)
+        });
+        assert_eq!(l.hidden, 0);
+        assert_eq!(l.buttons[0].w, ICON_BUTTON_WIDTH);
+        assert!(l.buttons[1].w < 180.0 && l.buttons[1].w > ICON_BUTTON_WIDTH);
+        assert!(l.buttons[3].right() <= l.chevron.unwrap().x);
     }
 
     #[test]

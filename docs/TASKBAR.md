@@ -27,9 +27,11 @@ Geometry is pure and tested: `explorer_core::taskbar_layout`,
 - **Grouping** (`taskbar.combine = "always"`, default): one button per app.
   Group key = the window's AppUserModelID if it has one, else the process
   image path (case-insensitive), else the window itself.
-  `combine = "never"`: one button per window (labels optional with
-  `button_labels`).
-- **Pins** come first, in pin order (`%LOCALAPPDATA%\explorer-rs\taskbar-pins.toml`,
+  `combine = "never"`: one button per window.
+- **Labels** (`button_labels = true`): apps with open windows show the window
+  title next to the icon; pinned apps that are not running stay icon-only.
+  When space runs out the labelled buttons shrink first.
+- **Pins** come first, in pin order, until you drag buttons elsewhere (`%LOCALAPPDATA%\explorer-rs\taskbar-pins.toml`,
   shared with the Start menu, re-read when its modification time changes;
   seeded once with `DEFAULT_TASKBAR_PIN_IDS` when the app catalog is first
   available). The catalog is `shell:AppsFolder`, enumerated on a worker
@@ -41,14 +43,23 @@ Geometry is pure and tested: `explorer_core::taskbar_layout`,
   then executable path equality, then — only without conflicting AUMIDs —
   case-insensitive display-name equality with the exe stem or window title.
   A group goes to its strongest-matching pin.
+- **Pinning a running app** (`taskbar_groups::pin_target`) pins the installed
+  app with the window's AUMID or executable. A window whose AUMID belongs to
+  no installed app (portable programs, browser profiles) is pinned by its
+  executable, so the pin always takes over that button. A browser profile or
+  web app pinned that way starts the browser without its profile or page.
 - **Indicators**: short dim bar = running, long accent bar = has the active
   window, amber background = flashing.
 - **Click**: not running → launch; one window → activate, or minimize if it
   is already active; several windows → sticky window picker.
   **Shift+click / middle-click** → new instance.
-- **Drag & drop** of pinned buttons (combine = always): press on a pinned
-  button and move > 6 px; an accent caret shows the drop position; release
-  persists the order (`reorder_pins`; uninstalled pins keep their place).
+- **Drag & drop**: press on any button, pinned or running, and move > 6 px;
+  an accent caret shows the drop position. Running apps can go between pins.
+  The order of the pins is saved (`reorder_pins`; uninstalled pins keep their
+  place); the place of running apps lasts until the taskbar restarts
+  (`app_order`). With `combine = "never"` the windows of an app stay together:
+  dropping a button among them moves that window, anywhere else the whole app
+  (`taskbar_groups::drop_move`).
 - **Context menu** (bilingual): app name (new instance), Pin/Unpin,
   Close window / Close all windows (n). Empty area: Task Manager, Taskbar
   settings, Restart taskbar, Quit explorer.rs (dev) / Sign out (shell).

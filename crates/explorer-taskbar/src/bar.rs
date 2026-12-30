@@ -9,7 +9,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use explorer_core::anim::{self, Fades, Tween};
 use explorer_core::autohide::{self, Linger, Reasons};
-use explorer_core::config::{Combine, Edge};
+use explorer_core::config::Edge;
 use explorer_core::flyout_layout::step_level;
 use explorer_core::fullscreen::{bar_z, BarZ};
 use explorer_core::i18n::{tr, trf};
@@ -18,7 +18,9 @@ use explorer_core::layout::Rect;
 use explorer_core::power_menu::{self, PowerMenuAction};
 use explorer_core::supervisor::{EXIT_RESTART, EXIT_SHUTDOWN_ALL};
 use explorer_core::system_glyphs::{self as sg, NetKind};
-use explorer_core::taskbar_groups::{self as groups, button_label, AppButton, GroupClick};
+use explorer_core::taskbar_groups::{
+    self as groups, button_label, has_label, AppButton, DropMove, GroupClick,
+};
 use explorer_core::taskbar_layout::{self, Hit, TaskbarLayout, TaskbarSpec};
 use explorer_core::tray::{IconKey, TrayButton};
 use explorer_core::tray_promotion;
@@ -180,7 +182,8 @@ struct Snapshot {
 }
 
 struct Press {
-    index: usize,
+    /// `AppButton::id`: buttons may come and go while the mouse is down.
+    id: String,
     start_x: f32,
     cur_x: f32,
     dragging: bool,
@@ -683,12 +686,15 @@ impl Bar {
         let (tray, tray_hidden) = self.tray_items();
         let system = system_items(&self.shared);
         let t = &self.shared.config.taskbar;
+        let labelled: Vec<bool> = buttons
+            .iter()
+            .map(|b| has_label(b, t.button_labels))
+            .collect();
         let layout = taskbar_layout::layout(&TaskbarSpec {
             width: (rc.right - rc.left) as f32,
             height: (rc.bottom - rc.top) as f32,
             scale: self.scale(),
-            n_buttons: buttons.len(),
-            labels: t.button_labels,
+            labelled: &labelled,
             button_width: t.button_width as f32,
             centered: self.shared.centered.get(),
             tray_icons: tray.len(),
@@ -877,14 +883,9 @@ impl Bar {
             }
         };
         // Drag: which button moves and where it would land.
-        let drag = self.press.as_ref().filter(|p| p.dragging).map(|p| {
-            let centers = self.pinned_centers(&snap);
-            (
-                p.index,
-                p.cur_x,
-                groups::drop_slot(&centers, p.cur_x),
-                centers.len(),
-            )
+        let drag = self.press.as_ref().filter(|p| p.dragging).and_then(|p| {
+            let (from, slot, _) = drop_at(&snap, &p.id, p.cur_x)?;
+            Some((from, p.cur_x, slot))
         });
         let fx = &self.hover_fx;
         let level = |h: Hit| -> f32 {
@@ -955,7 +956,8 @@ impl Bar {
                 }
                 let icon_size = 24.0 * s;
                 let icon = icons.get(i).cloned().flatten();
-                let icon_r = if labels {
+                let labelled = has_label(b, labels);
+                let icon_r = if labelled {
                     Rect::new(
                         ir.x + 8.0 * s,
                         ir.y + (ir.h - icon_size) / 2.0,
@@ -984,7 +986,7 @@ impl Bar {
                         );
                     }
                 }
-                if labels {
+                if labelled {
                     let tx = icon_r.right() + 8.0 * s;
                     p.text(
                         label_texts.get(i).map(String::as_str).unwrap_or(""),
@@ -1013,14 +1015,12 @@ impl Bar {
                 let dragged = drag.is_some_and(|(di, ..)| di == i);
                 draw_button(*r, i, b, dragged);
             }
-            if let Some((di, x, slot, npinned)) = drag {
+            if let Some((di, x, slot)) = drag {
                 // Insertion caret, then the dragged icon under the pointer.
-                let caret_x = if slot < npinned {
-                    l.buttons[slot].x - 1.0 * s
-                } else if npinned > 0 {
-                    l.buttons[npinned - 1].right() + 1.0 * s
-                } else {
-                    l.start.right()
+                let caret_x = match (l.buttons.get(slot), l.buttons.last()) {
+                    (Some(r), _) => r.x - 1.0 * s,
+                    (None, Some(last)) => last.right() + 1.0 * s,
+                    (None, None) => l.start.right(),
                 };
                 p.fill_rounded(
                     Rect::new(caret_x - 1.0 * s, 8.0 * s, 2.0 * s, l.start.h - 16.0 * s),
@@ -1124,18 +1124,6 @@ impl Bar {
         self.snap = Some(snap);
         // SAFETY: matches BeginPaint above.
         let _ = unsafe { EndPaint(hwnd, &ps) };
-    }
-
-    /// Centres of the pinned buttons on the bar (pinned buttons come first
-    /// when apps are combined).
-    fn pinned_centers(&self, snap: &Snapshot) -> Vec<f32> {
-        snap.layout
-            .buttons
-            .iter()
-            .zip(snap.buttons.iter())
-            .take_while(|(_, b)| b.pin.is_some())
-            .map(|(r, _)| r.x + r.w / 2.0)
-            .collect()
     }
 
     fn hit_xy(&self, x: f32, y: f32) -> Hit {
@@ -1543,7 +1531,7 @@ impl Bar {
                     )
                     .into(),
                 ));
-            } else if can_launch {
+            } else if self.shared.pin_target(b).is_some() {
                 items.push((
                     CMD_PIN,
                     tr(lang, "Pin to taskbar", "Anclar a la barra de tareas").into(),
@@ -1680,13 +1668,10 @@ impl Bar {
 
     fn on_button_down(&mut self, hwnd: HWND, lparam: LPARAM) {
         let (x, _) = lparam_xy(lparam);
-        if self.shared.config.taskbar.combine != Combine::Always {
-            return;
-        }
         if let Hit::Button(i) = self.hit(lparam) {
-            if self.button(i).is_some_and(|b| b.pin.is_some()) {
+            if let Some(b) = self.button(i) {
                 self.press = Some(Press {
-                    index: i,
+                    id: b.id,
                     start_x: x,
                     cur_x: x,
                     dragging: false,
@@ -1709,21 +1694,24 @@ impl Bar {
             return false;
         }
         let (x, _) = lparam_xy(lparam);
-        if let Some(snap) = self.snap.as_ref() {
-            let centers = self.pinned_centers(snap);
-            let slot = groups::drop_slot(&centers, x);
-            let pinned = self.shared.pinned.borrow().clone();
-            let visible: Vec<String> = snap.buttons[..centers.len()]
-                .iter()
-                .filter_map(|b| b.pin.and_then(|i| pinned.get(i)).map(|p| p.key.clone()))
-                .collect();
-            if visible.len() == centers.len() {
-                self.shared.reorder_pins(&visible, p.index, slot);
-            }
+        let drop = self.snap.as_ref().and_then(|s| drop_at(s, &p.id, x));
+        if let Some((_, _, Some(mv))) = drop {
+            self.shared.move_button(&mv);
         }
         invalidate(hwnd);
         true
     }
+}
+
+/// Drop of the button `id` at `x`: its index, the slot where it goes and
+/// what moves. Only the buttons on the bar count, not those behind "…".
+fn drop_at(snap: &Snapshot, id: &str, x: f32) -> Option<(usize, usize, Option<DropMove>)> {
+    let rects = &snap.layout.buttons;
+    let shown = &snap.buttons[..rects.len()];
+    let from = shown.iter().position(|b| b.id == id)?;
+    let centers: Vec<f32> = rects.iter().map(|r| r.x + r.w / 2.0).collect();
+    let (slot, mv) = groups::drop_move(shown, from, groups::drop_slot(&centers, x));
+    Some((from, slot, mv))
 }
 
 fn sign_out() {
