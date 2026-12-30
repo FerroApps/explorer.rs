@@ -43,6 +43,11 @@ Geometry is pure and tested: `explorer_core::taskbar_layout`,
   then executable path equality, then — only without conflicting AUMIDs —
   case-insensitive display-name equality with the exe stem or window title.
   A group goes to its strongest-matching pin.
+- **Pinning a running app** (`taskbar_groups::pin_target`) pins the installed
+  app with the window's AUMID or executable. A window whose AUMID belongs to
+  no installed app (portable programs, browser profiles) is pinned by its
+  executable, so the pin always takes over that button. A browser profile or
+  web app pinned that way starts the browser without its profile or page.
 - **Indicators**: short dim bar = running, long accent bar = has the active
   window, amber background = flashing.
 - **Click**: not running → launch; one window → activate, or minimize if it

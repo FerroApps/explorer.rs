@@ -1549,7 +1549,7 @@ impl Bar {
                     )
                     .into(),
                 ));
-            } else if can_launch {
+            } else if self.shared.pin_target(b).is_some() {
                 items.push((
                     CMD_PIN,
                     tr(lang, "Pin to taskbar", "Anclar a la barra de tareas").into(),

@@ -16,7 +16,7 @@
 //! executable path equality, then case-insensitive display-name equality as
 //! a last resort.
 
-use crate::catalog::LaunchTarget;
+use crate::catalog::{is_aumid, LaunchTarget};
 use crate::config::Combine;
 use crate::shellpath::{file_stem, normalize, same_path};
 
@@ -130,6 +130,52 @@ pub fn match_pin(pin: &PinnedApp, w: &WindowIdent) -> Option<MatchKind> {
         .is_some_and(|p| eq_ci(name, file_stem(p)));
     let by_title = eq_ci(name, w.title.trim());
     (by_stem || by_title).then_some(MatchKind::Name)
+}
+
+/// An installed app (`shell:AppsFolder` entry) that a window may belong to.
+#[derive(Debug, Clone, Copy)]
+pub struct AppIdentity<'a> {
+    pub target: &'a LaunchTarget,
+    pub app_id: Option<&'a str>,
+    pub exe_path: Option<&'a str>,
+}
+
+/// What "Pin to taskbar" on a window should pin, so that the new pin shows
+/// up and takes over the window's button (see [`match_pin`]):
+///
+/// 1. the installed app with the window's AUMID;
+/// 2. an installed app with the window's executable, unless both have an
+///    AUMID (a browser profile or web app window runs the browser's
+///    executable, but a pin of the browser never matches it);
+/// 3. the executable itself. An AUMID that no installed app has is only a
+///    label the program gave its window: nothing can be started from it.
+///
+/// `None` if the app cannot be pinned (a packaged app that Windows does not
+/// list; its executable cannot be started directly).
+pub fn pin_target(
+    app_id: Option<&str>,
+    exe: Option<&str>,
+    apps: &[AppIdentity],
+) -> Option<LaunchTarget> {
+    let app_id = app_id.filter(|a| !a.is_empty());
+    let exe = exe.filter(|e| !e.is_empty());
+    let by_id = app_id.and_then(|id| {
+        apps.iter()
+            .find(|a| a.app_id.is_some_and(|other| eq_ci(other, id)))
+    });
+    let by_exe = || {
+        apps.iter().find(|a| {
+            !(a.app_id.is_some() && app_id.is_some())
+                && matches!((a.exe_path, exe), (Some(x), Some(y)) if same_path(x, y))
+        })
+    };
+    if let Some(app) = by_id.or_else(by_exe) {
+        return Some(app.target.clone());
+    }
+    if app_id.is_some_and(is_aumid) {
+        return None;
+    }
+    exe.map(|e| LaunchTarget::Path(e.into()))
 }
 
 /// One taskbar button.
@@ -500,6 +546,63 @@ mod tests {
             match_pin(&explorer, &win(22, None, Some(r"C:\x\a.exe"))),
             None
         );
+    }
+
+    #[test]
+    fn a_new_pin_takes_over_the_window() {
+        let chrome_exe = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        let edge = LaunchTarget::AppsFolder("MSEdge".into());
+        let chrome = LaunchTarget::AppsFolder("Chrome".into());
+        let tool = LaunchTarget::AppsFolder(r"{6D809377}\Tool\tool.exe".into());
+        let app = |target, app_id, exe_path| AppIdentity {
+            target,
+            app_id,
+            exe_path,
+        };
+        let apps = [
+            app(&edge, Some("MSEdge"), None),
+            app(&chrome, Some("Chrome"), Some(chrome_exe)),
+            app(&tool, None, Some(r"C:\Program Files\Tool\tool.exe")),
+        ];
+        let cases = [
+            // Installed apps, by AUMID and by executable.
+            (win(1, Some("msedge"), None), edge.clone()),
+            (win(2, None, Some(chrome_exe)), chrome.clone()),
+            (
+                win(
+                    3,
+                    Some("Tool.Window"),
+                    Some(r"c:\program files\tool\TOOL.exe"),
+                ),
+                tool.clone(),
+            ),
+            // A Chrome profile window is not the "Chrome" app.
+            (
+                win(4, Some("Chrome.UserData.Profile1"), Some(chrome_exe)),
+                LaunchTarget::Path(chrome_exe.into()),
+            ),
+            // A program that is not installed, with an AUMID of its own.
+            (
+                win(5, Some("com.example.portable"), Some(r"D:\p\p.exe")),
+                LaunchTarget::Path(r"D:\p\p.exe".into()),
+            ),
+        ];
+        for (w, expected) in cases {
+            let target = pin_target(w.app_id.as_deref(), w.exe_path.as_deref(), &apps);
+            assert_eq!(target.as_ref(), Some(&expected), "{w:?}");
+            // The identity the taskbar gives that pin matches the window.
+            let known = apps.iter().find(|a| *a.target == expected);
+            let exe = match &expected {
+                LaunchTarget::Path(p) => p.to_str(),
+                LaunchTarget::AppsFolder(_) => known.and_then(|a| a.exe_path),
+            };
+            let p = pin("pinned", known.and_then(|a| a.app_id), exe);
+            assert!(match_pin(&p, &w).is_some(), "{w:?}");
+        }
+        // A packaged app Windows does not list cannot be started by path.
+        let hidden = "Contoso.App_8wekyb3d8bbwe!App";
+        assert_eq!(pin_target(Some(hidden), Some(r"C:\x\a.exe"), &apps), None);
+        assert_eq!(pin_target(None, None, &apps), None);
     }
 
     #[test]

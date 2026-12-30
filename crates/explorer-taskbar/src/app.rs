@@ -27,7 +27,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use explorer_core::calendar;
-use explorer_core::catalog::{Catalog, LaunchTarget};
+use explorer_core::catalog::{is_aumid, Catalog, LaunchTarget};
 use explorer_core::clock::{self, DateTime};
 use explorer_core::config::{Alignment, AutoHide, Config, MonitorSelection};
 use explorer_core::display::{self, DisplayChange, MonitorKey};
@@ -39,7 +39,7 @@ use explorer_core::shell_keys::{self, ShellAction, ShellHotkey};
 use explorer_core::shellpath::{file_stem, looks_like_path, same_path, KnownFolders};
 use explorer_core::start::{Pins, DEFAULT_TASKBAR_PIN_IDS};
 use explorer_core::taskbar_groups::{
-    build_buttons, AppButton, PinnedApp, ShowDesktop, ShowDesktopAction, WindowIdent,
+    build_buttons, AppButton, AppIdentity, PinnedApp, ShowDesktop, ShowDesktopAction, WindowIdent,
 };
 use explorer_core::taskbar_model::{TaskbarModel, WindowEvent};
 use explorer_core::theme::Palette;
@@ -452,14 +452,25 @@ impl Shared {
                         }
                     }
                 };
-                let stem = file_stem(&path);
-                let mut name: Vec<char> = stem.chars().collect();
-                if let Some(c) = name.first_mut() {
-                    *c = c.to_uppercase().next().unwrap_or(*c);
-                }
+                // A program pinned by path is called like the installed app
+                // with the same executable, else like its file.
+                let app_name = catalog
+                    .iter()
+                    .flatten()
+                    .find(|c| {
+                        matches!((&c.exe, &exe), (Some(a), Some(b)) if lower.ends_with(".exe") && same_path(a, b))
+                    })
+                    .map(|c| c.entry.name.clone());
+                let name = app_name.unwrap_or_else(|| {
+                    let mut name: Vec<char> = file_stem(&path).chars().collect();
+                    if let Some(c) = name.first_mut() {
+                        *c = c.to_uppercase().next().unwrap_or(*c);
+                    }
+                    name.into_iter().collect()
+                });
                 out.push(PinnedApp {
                     key,
-                    name: name.into_iter().collect(),
+                    name,
                     target: LaunchTarget::Path(path.into()),
                     app_id: None,
                     exe_path: exe,
@@ -501,10 +512,31 @@ impl Shared {
         if let Some(c) = self.catalog_match(app_id.as_deref(), exe.as_deref()) {
             return Some(c.entry.target);
         }
-        if let Some(a) = app_id.filter(|a| !looks_like_path(a)) {
-            return Some(LaunchTarget::AppsFolder(a));
+        // Only packaged apps can be started by an AppUserModelID that is not
+        // in the catalog; for the rest it is just a label on their windows.
+        match (app_id.filter(|a| !looks_like_path(a)), exe) {
+            (Some(a), exe) if exe.is_none() || is_aumid(&a) => Some(LaunchTarget::AppsFolder(a)),
+            (_, exe) => exe.map(|e| LaunchTarget::Path(e.into())),
         }
-        exe.map(|e| LaunchTarget::Path(e.into()))
+    }
+
+    /// Target to pin for the app behind the unpinned button `b`; `None` if
+    /// it cannot be pinned.
+    pub fn pin_target(&self, b: &AppButton) -> Option<LaunchTarget> {
+        let w = b.windows.first()?;
+        let idents = self.idents.borrow();
+        let id = idents.get(w)?;
+        let catalog = self.catalog.borrow();
+        let apps: Vec<AppIdentity> = catalog
+            .iter()
+            .flatten()
+            .map(|c| AppIdentity {
+                target: &c.entry.target,
+                app_id: c.app_id.as_deref(),
+                exe_path: c.exe.as_deref(),
+            })
+            .collect();
+        explorer_core::taskbar_groups::pin_target(id.app_id.as_deref(), id.exe.as_deref(), &apps)
     }
 
     pub fn launch_new(&self, b: &AppButton) {
@@ -519,7 +551,7 @@ impl Shared {
         let unpin_key = b
             .pin
             .and_then(|i| self.pinned.borrow().get(i).map(|p| p.key.clone()));
-        let target = if pin { self.launch_target(b) } else { None };
+        let target = if pin { self.pin_target(b) } else { None };
         {
             let mut store = self.pins.borrow_mut();
             store.reload_if_changed();
