@@ -12,9 +12,11 @@
 //! removed, and they are installed again.
 //!
 //! The callbacks only feed the pure [`WinKeyDetector`] and post messages to
-//! the owning window or to their own thread. Keys and clicks are never
-//! swallowed. Anything slower (injecting the mask key with `SendInput`)
-//! happens on the hook thread after the callback has returned.
+//! the owning window or to their own thread. Clicks are never swallowed;
+//! the only key held back is the key-up of a lone Win tap when another
+//! Start menu would open too, and the hook thread sends it again right
+//! after the mask key. Anything slower (`SendInput`) happens on the hook
+//! thread after the callback has returned.
 //!
 //! Windows does not call low-level hooks of a normal process for input that
 //! goes to an elevated window (Task Manager, an admin terminal, installers):
@@ -34,8 +36,8 @@ use windows::Win32::System::Threading::{
     THREAD_PRIORITY_TIME_CRITICAL,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    LASTINPUTINFO, VIRTUAL_KEY,
+    GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, LASTINPUTINFO, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
@@ -56,8 +58,9 @@ const STALE_MS: i32 = 1500;
 
 /// Thread message asking a [`ClickWatcher`] thread to (un)install its hook.
 const WM_ARM: u32 = WM_APP + 1;
-/// Thread message asking the Win key hook thread to inject the mask key.
-const WM_MASK: u32 = WM_APP + 2;
+/// Thread message asking the Win key hook thread to send the mask key and
+/// then the Win key-up (`wParam`: its virtual key) that the hook held back.
+const WM_MASKED_UP: u32 = WM_APP + 2;
 
 fn is_button_down(wparam: WPARAM) -> bool {
     matches!(
@@ -144,6 +147,9 @@ struct WinState {
     detector: WinKeyDetector,
     /// `HWND` as an integer (the thread owns a copy, HWND is not Send).
     target: isize,
+    /// Always mask a lone tap (dev mode: explorer.exe's Start menu). Without
+    /// it, a tap is masked only while another process owns the Taskman
+    /// window.
     mask: bool,
 }
 
@@ -151,8 +157,6 @@ thread_local! {
     static WIN: RefCell<Option<WinState>> = const { RefCell::new(None) };
     /// Timestamp (GetTickCount base) of the last event either hook saw.
     static LAST_SEEN: Cell<u32> = const { Cell::new(0) };
-    /// A mask key was requested (Win went down) and not injected yet.
-    static MASK_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct WinHooks {
@@ -206,8 +210,11 @@ pub struct WinKeyHook {
 }
 
 impl WinKeyHook {
-    /// Start the hook thread. `mask_start_menu`: inject the mask key so
-    /// explorer's Start menu does not open as well (dev mode).
+    /// Start the hook thread. `mask_start_menu`: always mask a lone Win tap
+    /// so explorer's Start menu does not open as well (dev mode). Without
+    /// it, a tap is masked while another process owns the Taskman window
+    /// (`ShellAppRuntime.exe` in shell mode), which Windows asks to open
+    /// its Start menu on a lone tap.
     pub fn install(target: HWND, mask_start_menu: bool) -> anyhow::Result<Self> {
         let target = target.0 as isize;
         let thread = HookThread::spawn("winkey-hook", move || {
@@ -231,10 +238,8 @@ impl WinKeyHook {
                 if !msg.hwnd.is_invalid() {
                     return;
                 }
-                if msg.message == WM_MASK {
-                    if MASK_PENDING.with(|c| c.replace(false)) {
-                        send_mask_key();
-                    }
+                if msg.message == WM_MASKED_UP {
+                    send_masked_key_up(msg.wParam.0 as u16);
                     return;
                 }
                 if msg.message != WM_TIMER || msg.wParam.0 != timer {
@@ -318,21 +323,62 @@ pub fn claim_foreground_rights() {
     send_mask_key();
 }
 
-fn send_mask_key() {
-    let key = |flags| INPUT {
+/// A keyboard input carrying our tag, so that our own hook skips it.
+fn own_key(vk: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(VK_MASK as u16),
+                wVk: VIRTUAL_KEY(vk),
                 dwFlags: flags,
                 dwExtraInfo: MASK_EXTRA_INFO,
                 ..Default::default()
             },
         },
-    };
-    let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
+    }
+}
+
+fn send_mask_key() {
+    let inputs = [
+        own_key(VK_MASK as u16, KEYBD_EVENT_FLAGS(0)),
+        own_key(VK_MASK as u16, KEYEVENTF_KEYUP),
+    ];
     // SAFETY: valid INPUT array.
     unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Send the mask key, then the Win key-up `vk` that the hook held back:
+/// Windows sees Win+mask, a chord, instead of a lone Win tap. Injecting
+/// the mask while Win is still held is not enough: when the key-up is
+/// already queued (Sunshine injects the tap in one go) the mask lands
+/// after it.
+fn send_masked_key_up(vk: u16) {
+    let inputs = [
+        own_key(VK_MASK as u16, KEYBD_EVENT_FLAGS(0)),
+        own_key(VK_MASK as u16, KEYEVENTF_KEYUP),
+        own_key(vk, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
+    ];
+    // SAFETY: valid INPUT array.
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        tracing::warn!(sent, "cannot send the held-back Win key-up");
+    }
+}
+
+/// Ask the hook thread to send the mask key and then the Win key-up `vk`
+/// that the callback holds back. False if the request could not be posted:
+/// the key-up must then pass, or Windows would think Win is still held.
+fn request_masked_key_up(vk: u32) -> bool {
+    // SAFETY: posting to this (the hook) thread.
+    unsafe {
+        PostThreadMessageW(
+            GetCurrentThreadId(),
+            WM_MASKED_UP,
+            WPARAM(vk as usize),
+            LPARAM(0),
+        )
+    }
+    .is_ok()
 }
 
 unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -341,31 +387,20 @@ unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> 
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         seen(k.time);
         let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        // Only our own mask key is skipped. Other injected input is real
-        // input: Sunshine and similar hosts send every key that way.
+        // Only our own keys (the mask key, a Win key-up we send again) are
+        // skipped. Other injected input is real input: Sunshine and similar
+        // hosts send every key that way.
         let own = k.flags.0 & LLKHF_INJECTED.0 != 0 && k.dwExtraInfo == MASK_EXTRA_INFO;
+        let mut hold_back = false;
         WIN.with(|s| {
             if let Ok(mut guard) = s.try_borrow_mut() {
                 if let Some(st) = guard.as_mut() {
-                    let was_down = st.detector.win_down();
                     let action = st.detector.on_key(k.vkCode, down, own);
-                    if st.mask && !was_down && st.detector.win_down() {
-                        // Win went down: mask it now, from the thread's
-                        // loop once this callback has returned. SendInput
-                        // inside the callback can push it past
-                        // LowLevelHooksTimeout, and Windows then removes
-                        // the hook without a word.
-                        MASK_PENDING.with(|c| c.set(true));
-                        // SAFETY: posting to this (the hook) thread.
-                        let _ = unsafe {
-                            PostThreadMessageW(GetCurrentThreadId(), WM_MASK, WPARAM(0), LPARAM(0))
-                        };
-                    }
                     if action == KeyAction::MaskAndTrigger {
-                        // A tap faster than the thread's loop: the mask
-                        // must precede this key-up, so inject it here.
-                        if st.mask && MASK_PENDING.with(|c| c.replace(false)) {
-                            send_mask_key();
+                        // Another Start menu would open on this lone tap
+                        // too: Windows asks the Taskman window for it.
+                        if st.mask || crate::desktop::taskman_window_is_foreign() {
+                            hold_back = request_masked_key_up(k.vkCode);
                         }
                         let target = HWND(st.target as *mut core::ffi::c_void);
                         // SAFETY: posting to the owning window.
@@ -376,6 +411,10 @@ unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> 
                 }
             }
         });
+        if hold_back {
+            // The hook thread sends this key-up again, after the mask key.
+            return LRESULT(1);
+        }
     }
     // SAFETY: chaining as required by the hook contract.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }

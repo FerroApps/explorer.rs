@@ -73,6 +73,37 @@ pub fn set_taskman_window(hwnd: HWND) -> bool {
     }
 }
 
+/// Whether the "taskman" window (see [`set_taskman_window`]) belongs to
+/// another process. Windows posts it `SC_TASKLIST` on a lone Win key tap
+/// and on Ctrl+Esc, and explorer.exe or `ShellAppRuntime.exe` then open
+/// their own Start menu. The process that owns the shell window can take
+/// the role even from our taskbar, so `ShellAppRuntime.exe` holds it in
+/// shell mode. Undocumented user32 export, resolved at run time; cheap
+/// enough for a keyboard hook callback.
+pub fn taskman_window_is_foreign() -> bool {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    type GetTaskmanWindowFn = unsafe extern "system" fn() -> HWND;
+    // SAFETY: as for `set_shell_window`; the export, if present, has the
+    // signature HWND GetTaskmanWindow(void).
+    unsafe {
+        let Ok(user32) = GetModuleHandleW(windows::core::w!("user32.dll")) else {
+            return false;
+        };
+        let Some(f) = GetProcAddress(user32, s!("GetTaskmanWindow")) else {
+            return false;
+        };
+        let f: GetTaskmanWindowFn = std::mem::transmute(f);
+        let hwnd = f();
+        if hwnd.is_invalid() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid != 0 && pid != GetCurrentProcessId()
+    }
+}
+
 /// Hide minimized windows instead of parking them as small title bars in
 /// the bottom-left corner. Windows does the latter unless the shell asks
 /// otherwise; explorer.exe sets `ARW_HIDE` at start-up, so in shell mode
