@@ -756,6 +756,8 @@ pub fn run(args: Args) -> i32 {
     if mode == RunMode::Shell {
         // Without explorer.exe nobody places the dialogs it used to place.
         explorer_win::stray::watch();
+        // Nor snaps the windows dragged to a screen edge.
+        explorer_win::snap::watch();
     }
     let gfx = match Gfx::new() {
         Ok(g) => g,
