@@ -40,6 +40,7 @@ const INTERNAL: &[&str] = &[
     "GetDIBits copied {lines} of {h} lines",
     "GlobalLock failed",
     "RegisterClassExW returned 0 (already registered?)",
+    "ShellAppRuntime.exe did not take the shell window in time; continuing",
 ];
 
 /// Substrings that mark a literal as internal or not UI text at all.

@@ -31,14 +31,19 @@ the sign-in animation ends promptly). They are undocumented; if missing,
 nothing happens.
 
 ### Starts the Store app host
-Once per sign-in, before the startup apps, the supervisor starts
+Before it starts any component, the supervisor starts
 `%SystemRoot%\System32\ShellAppRuntime.exe` when it exists and is not
-running yet. Microsoft split it out of explorer.exe in Windows 11 builds
-from 2023 on; it hosts the "immersive shell" services that Store (UWP)
-apps need. Older builds do not have it, and then nothing happens
-(`ShellAppRuntime.exe not present` in `supervisor.*.log`). Whether it is
-enough for Settings and other Store apps to open is unverified (see
-Limitations). The idea comes from WinRust (MIT/Apache-2.0).
+running yet. Microsoft split it out of explorer.exe in Windows 11; it hosts
+the "immersive shell" services that Store (UWP) apps need, so Settings,
+Microsoft Store, Calculator and the like open as with Explorer. It must
+come first: it makes its own `Progman` window the shell window and exits
+at once (exit code 2) when another process, such as our desktop, already
+holds it. The supervisor waits up to 5 s for it to take the shell window,
+then starts the components; our desktop window is created later and draws
+the wallpaper above the host's empty one. If the host dies after running
+for a while it is started again (up to 3 times). Older builds do not have
+it, and then nothing happens (`ShellAppRuntime.exe not present` in
+`supervisor.*.log`). The idea comes from WinRust (MIT/Apache-2.0).
 
 ### Runs your startup apps
 Once per sign-in, after the taskbar is up (so tray icons appear), with
@@ -112,7 +117,7 @@ without it they did nothing. In shell mode the taskbar registers these
 | Win+Print Screen | Whole screen (all monitors) to `Pictures\Screenshots\Screenshot (N).png` ("Captura de pantalla (N).png" in Spanish; N continues Windows' `ScreenshotIndex` counter) and to the clipboard. The screen is not dimmed |
 | Win+E | A File Explorer window (as the Start menu's File Explorer button) |
 | Win+R | Windows' Run dialog (`RunFileDlg`, shell32 ordinal 61; the Start menu if it is missing) |
-| Win+I | Settings (does not open in shell mode, see Limitations) |
+| Win+I | Settings (needs `ShellAppRuntime.exe`, see "Starts the Store app host") |
 | Win+X | The power user menu at the Start button (also a right-click on Start): Programs and Features, Power Options, Event Viewer, System Properties, Device Manager, Network Connections, Disk and Computer Management, Terminal (or PowerShell) and its admin version, Task Manager, File Explorer, Run, sign out / shut down / restart, Desktop. It opens classic tools, not Settings pages |
 | Win+D | Show desktop / bring the windows back |
 | Win+A | Quick settings |
@@ -151,15 +156,15 @@ not counted as crashes.
 
 ## Limitations
 
-- **Settings, Windows Security and other UWP apps do not open.** They need
-  hosts that only explorer.exe starts (ShellExperienceHost,
-  StartMenuExperienceHost); without them `ActivateApplication` never
-  returns. On Windows builds with `ShellAppRuntime.exe` explorer.rs starts
-  it (see above), which may lift this for some apps (unverified). explorer.rs gives up after 15 s and cancels the call (logged as
-  "ActivateApplication did not return in time"). Packaged desktop apps
-  (Minecraft's launcher, Claude, ...) start normally. Other replacement
-  shells have the same limitation; this is why running alongside Explorer
-  is the default.
+- **Without `ShellAppRuntime.exe` (Windows 10, early Windows 11), Settings,
+  Windows Security and other UWP apps do not open.** They need the
+  immersive shell services that explorer.exe hosts; without them
+  `ActivateApplication` fails or never returns. explorer.rs gives up after
+  15 s and cancels the call (logged as "ActivateApplication did not return
+  in time"). Packaged desktop apps (Minecraft's launcher, Claude, ...)
+  start normally. The same happens on newer builds if the host could not
+  take the shell window (`the shell window is taken` in
+  `supervisor.*.log`); signing out and in again fixes it.
 - **The Win key does nothing while an elevated window is active** (Task
   Manager, an administrator terminal, installers): Windows does not pass
   their input to the low-level hook of a normal process. Only a signed
