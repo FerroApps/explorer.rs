@@ -17,9 +17,12 @@ Non-obvious findings. Add an entry whenever something surprises you.
   instead of creating aliasing `&mut`. Code must not rely on receiving those
   nested messages; e.g. the launcher refreshes results itself after
   clearing the query.
-- **Lone Win key suppression:** swallowing the Win key-up confuses the system's
-  key state. Injecting an unassigned VK (0xE8) between Win-down and Win-up
-  makes Windows see a chord, so Start does not open, and nothing is swallowed.
+- **Lone Win key suppression:** dropping the Win key-up confuses the system's
+  key state. An unassigned VK (0xE8) between Win-down and Win-up makes
+  Windows see a chord, so Start does not open. Injecting it while Win is
+  held is racy: when the key-up is already queued (Sunshine injects a tap in
+  one go) the mask lands after it. The hook now holds back the key-up of a
+  lone tap and sends mask + key-up itself, in that order.
 - **Injected input is not always ours.** The Win key detector used to skip
   every `LLKHF_INJECTED` event to ignore its own mask key, which made the Win
   key dead when streaming through Sunshine (it injects every key with
@@ -93,6 +96,13 @@ Non-obvious findings. Add an entry whenever something surprises you.
   lost the race to our desktop by 16 ms and every Store app stayed dead,
   while the log said "started ShellAppRuntime.exe". Start it before the
   components and check that it took the window, not only that it spawned.
+- **`ShellAppRuntime.exe` also takes the Taskman window.** On a lone Win
+  tap (and Ctrl+Esc) Windows posts `SC_TASKLIST` to the window registered
+  with `SetTaskmanWindow`. The process holding the shell window takes that
+  role even from our taskbar (seen live: `SetTaskmanWindow ok=true`, then
+  lost when ShellAppRuntime started), so every Win tap opened its Start
+  menu next to ours. The taskbar masks a lone tap whenever another process
+  owns `GetTaskmanWindow`, not only in dev mode.
 - **Low-level hooks do not see input to elevated windows.** The Win key
   watchdog read that as "hooks removed" and reinstalled them (several
   times a day in the logs). It now checks whether the foreground process
