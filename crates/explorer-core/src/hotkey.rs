@@ -3,26 +3,29 @@
 //!
 //! Fed by a low-level keyboard hook (`WH_KEYBOARD_LL`) in `explorer-win`. When
 //! the Win key is released without any other key in between, we open the
-//! launcher. To stop explorer.exe's Start menu from *also* opening in dev
-//! mode, the hook injects a "mask" key press (an unassigned virtual key)
-//! while the Win key is held, before its key-up: Windows then sees a
-//! Win+key chord, not a lone Win tap. Shortcuts such as Win+E or Win+L are untouched
-//! because we never swallow any key.
+//! launcher. When another Start menu would open as well (explorer.exe's in dev
+//! mode, ShellAppRuntime.exe's in shell mode), the hook holds back that Win
+//! key-up and sends a "mask" key press (an unassigned virtual key) followed by
+//! the key-up: Windows then sees a Win+key chord, not a lone Win tap.
+//! Shortcuts such as Win+E or Win+L are untouched: only the key-up of a lone
+//! tap is ever held back, and it is always sent again.
 
 pub const VK_LWIN: u32 = 0x5B;
 pub const VK_RWIN: u32 = 0x5C;
 /// Unassigned virtual-key code used as the mask key (0xE8 per WinUser.h).
 pub const VK_MASK: u32 = 0xE8;
-/// `dwExtraInfo` tag on the mask key we inject, so the hook can tell our own
-/// events apart from input injected by others (game-streaming hosts such as
-/// Sunshine, remote-control tools, on-screen keyboards), which is real input.
+/// `dwExtraInfo` tag on the keys we inject (the mask key and a Win key-up
+/// sent again), so the hook can tell our own events apart from input
+/// injected by others (game-streaming hosts such as Sunshine,
+/// remote-control tools, on-screen keyboards), which is real input.
 pub const MASK_EXTRA_INFO: usize = 0x4558_5253; // "EXRS"
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
     /// Let the event through unchanged.
     Pass,
-    /// Inject the mask key, let the Win key-up through, open the launcher.
+    /// A lone Win tap: open the launcher, and mask the tap if another Start
+    /// menu would open too.
     MaskAndTrigger,
 }
 
@@ -160,6 +163,22 @@ mod tests {
         d.on_key(VK_LWIN, true, false);
         d.on_key(VK_MASK, true, true);
         d.on_key(VK_MASK, false, true);
+        assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::MaskAndTrigger);
+    }
+
+    #[test]
+    fn held_back_key_up_sent_again_is_ignored() {
+        // The hook holds back a lone tap's key-up and sends mask + key-up
+        // itself, tagged as ours: that key-up must not trigger again.
+        let mut d = WinKeyDetector::new();
+        d.on_key(VK_LWIN, true, false);
+        assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::MaskAndTrigger);
+        assert_eq!(d.on_key(VK_MASK, true, true), KeyAction::Pass);
+        assert_eq!(d.on_key(VK_MASK, false, true), KeyAction::Pass);
+        assert_eq!(d.on_key(VK_LWIN, false, true), KeyAction::Pass);
+        assert!(!d.win_down());
+        // The next tap works as before.
+        d.on_key(VK_LWIN, true, false);
         assert_eq!(d.on_key(VK_LWIN, false, false), KeyAction::MaskAndTrigger);
     }
 
